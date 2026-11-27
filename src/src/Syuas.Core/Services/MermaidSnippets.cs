@@ -5,6 +5,11 @@ namespace Syuas.Core.Services;
 
 internal static class MermaidSnippets
 {
+    private const string ParticipantIdPattern = "[A-Za-z_][A-Za-z0-9_]*";
+    private static readonly Regex ParticipantDeclaration = new(
+        $@"\A(?:participant|actor)[ \t]+(?<id>{ParticipantIdPattern})(?:[ \t]+as[ \t]+(?<alias>(?:#[A-Za-z0-9]+;|[^;])+?))?[ \t]*;?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private sealed record Template(string Name, string Source, string FirstLabel);
 
     private static readonly Template[] Templates =
@@ -16,6 +21,18 @@ internal static class MermaidSnippets
     ];
 
     internal static string[] TemplateNames() => Templates.Select(template => template.Name).ToArray();
+
+    internal static IReadOnlyList<MermaidParticipant> FindParticipants(string source)
+    {
+        // Read simple, standalone declarations. Message text and comment lines are not candidates.
+        return source.Split('\n')
+            .Select(line => ParticipantDeclaration.Match(line.Trim()))
+            .Where(match => match.Success)
+            .Select(match => new MermaidParticipant(match.Groups["id"].Value, match.Groups["alias"].Value.Trim()))
+            .GroupBy(participant => participant.Id, StringComparer.Ordinal)
+            .Select(group => group.LastOrDefault(participant => participant.Alias.Length > 0) ?? group.First())
+            .ToArray();
+    }
 
     internal static InsertionSnippet CreateDiagram(string name, string title, string newLine)
     {
@@ -67,7 +84,7 @@ internal static class MermaidSnippets
     private static string ParticipantId(string id)
     {
         id = id.Trim();
-        if (!Regex.IsMatch(id, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+        if (!Regex.IsMatch(id, $@"\A{ParticipantIdPattern}\z"))
             throw new ArgumentException("参加者IDは英字または _ で始め、英数字と _ を使ってください。");
         return id;
     }

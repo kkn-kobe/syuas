@@ -88,8 +88,9 @@ public sealed class InputFormViewModel : ObservableObject
                 break;
             case AssistanceKind.MermaidMessage:
             case AssistanceKind.MermaidReply:
-                Add(new("From", "送信元の参加者ID"));
-                Add(new("To", "宛先の参加者ID"));
+                var participants = context.MermaidParticipants.Select(participant => participant.DisplayName).ToArray();
+                Add(new("From", "送信元", choices: participants, editableChoice: true) { SearchChoices = false });
+                Add(new("To", "宛先", choices: participants, editableChoice: true) { SearchChoices = false });
                 Add(new("Text", "本文"));
                 break;
         }
@@ -125,8 +126,9 @@ public sealed class InputFormViewModel : ObservableObject
         AssistanceKind.Image or AssistanceKind.Include => context.DocumentPath is null
             ? "文書は未保存です。相対パスを選んでも絶対パスを挿入します。相対パスを使う場合は先に文書を保存してください。"
             : "相対パスは現在の文書のフォルダーを基準に生成します。",
-        AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply =>
-            "participant U as 利用者 と書いてある場合、参加者IDには U を入力します。生成した行は図の末尾に追加されます。",
+        AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply => context.MermaidParticipants.Count > 0
+            ? "送信元と宛先を一覧から選ぶか、参加者IDを直接入力します。生成した行は図の末尾に追加されます。"
+            : "送信元と宛先の参加者IDを入力してください。生成した行は図の末尾に追加されます。",
         _ => "生成結果を確認して挿入します。選択中の文章は置き換えられます。"
     };
     public string Error { get; private set; } = "";
@@ -135,6 +137,12 @@ public sealed class InputFormViewModel : ObservableObject
     public RelayCommand InsertCommand { get; }
     public InputField this[string key] => fields.Single(f => f.Key == key);
     private string Value(string key) => this[key].Value;
+    private string ParticipantId(string key)
+    {
+        var value = Value(key).Trim();
+        return context.MermaidParticipants.FirstOrDefault(participant => participant.DisplayName == value)?.Id ?? value;
+    }
+
     private void Add(InputField field) => fields.Add(field);
 
     private void Refresh()
@@ -181,7 +189,7 @@ public sealed class InputFormViewModel : ObservableObject
             case AssistanceKind.MermaidMessage:
             case AssistanceKind.MermaidReply:
                 return MermaidSnippets.CreateMessage(kind == AssistanceKind.MermaidReply,
-                    Value("From"), Value("To"), Value("Text"), context.NewLine);
+                    ParticipantId("From"), ParticipantId("To"), Value("Text"), context.NewLine);
             default: throw new ArgumentOutOfRangeException();
         }
     }

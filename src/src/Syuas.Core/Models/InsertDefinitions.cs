@@ -27,4 +27,12 @@ public sealed record InsertionSnippet(string Text, int CaretOffset, bool IsBlock
 {
     public int SelectionLength { get; init; }
 }
-public sealed record InsertionContext(int Start, int Length, string Text, string NewLine, string? DocumentPath, string DocumentText = "");
+public sealed record InsertionContext(int Start, int Length, string Text, string NewLine, string? DocumentPath, string DocumentText = "")
+{
+    public IReadOnlyList<MermaidParticipant> MermaidParticipants { get; init; } = [];
+}
+
+public sealed record MermaidParticipant(string Id, string Alias)
+{
+    public string DisplayName => Alias.Length == 0 || Alias == Id ? Id : $"{Alias} ({Id})";
+}

@@ -17,6 +17,7 @@ public sealed class InputField : ObservableObject
     public bool HasChoices => Choices.Length > 0;
     public bool IsText => !HasChoices;
     public bool EditableChoice { get; }
+    public bool SearchChoices { get; init; } = true;
     public bool IsFile { get; }
     public bool Advanced { get; }
     public RelayCommand? BrowseCommand { get; set; }

@@ -170,25 +170,66 @@ public sealed class InsertionTests
     });
 
     [Fact]
-    public void MermaidReplyUsesSuppliedParticipantIdsAndEscapesSeparators() => Sta.Run(() =>
+    public void MermaidReplyOffersOnlyParticipantsInTheCurrentDiagramAndInsertsTheirIds() => Sta.Run(() =>
     {
-        const string source = "[mermaid]\r\n----\r\nsequenceDiagram\r\n  participant U as 利用者\r\n  participant S as SYUAS\r\n----";
+        const string source = """
+            [mermaid]
+            ----
+            sequenceDiagram
+              participant Outside as 別の図
+            ----
+
+            [mermaid]
+            ----
+            sequenceDiagram
+              %% participant Ignored
+              participant U
+              actor U as 利用者
+              participant S as SYUAS;
+              participant DB
+              U->>S: participant InMessage
+            ----
+            """;
         using var editor = new AvalonEditAdapter(new TextEditor());
         editor.Load(source);
-        editor.Select(source.IndexOf("participant", StringComparison.Ordinal), 0);
+        editor.Select(source.IndexOf("actor U", StringComparison.Ordinal), 0);
         var dialogs = new Dialogs { Configure = form =>
         {
-            form["From"].Value = "S";
-            form["To"].Value = "U";
+            Assert.Equal(new[] { "利用者 (U)", "SYUAS (S)", "DB" }, form["From"].Choices);
+            Assert.Equal(form["From"].Choices, form["To"].Choices);
+            form["From"].Value = "SYUAS (S)";
+            form["To"].Value = "利用者 (U)";
             Assert.Null(form.Snippet);
             form["Text"].Value = "完了;番号#1";
         } };
         var vm = new InputAssistanceViewModel(editor, () => null, dialogs);
         Assert.Contains(vm.GetMermaidParts(), part => part.Kind == AssistanceKind.MermaidReply);
         vm.Insert(AssistanceKind.MermaidReply);
-        Assert.EndsWith("  S-->>U: 完了#59;番号#35;1\r\n----", editor.Text);
+        Assert.EndsWith("""
+              S-->>U: 完了#59;番号#35;1
+            ----
+            """, editor.Text);
         editor.Undo();
         Assert.Equal(source, editor.Text);
+    });
+
+    [Fact]
+    public void MermaidMessageAcceptsTypedIdsWhenThereAreNoDeclarations() => Sta.Run(() =>
+    {
+        const string source = "[mermaid]\n----\nsequenceDiagram\n    U->>S: 確認\n----";
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("U->>", StringComparison.Ordinal), 0);
+        var dialogs = new Dialogs { Configure = form =>
+        {
+            Assert.True(form["From"].IsText);
+            Assert.True(form["To"].IsText);
+            form["From"].Value = "U";
+            form["To"].Value = "S";
+            form["Text"].Value = "もう一度確認";
+        } };
+        new InputAssistanceViewModel(editor, () => null, dialogs).Insert(AssistanceKind.MermaidMessage);
+        Assert.EndsWith("    U->>S: もう一度確認\n----", editor.Text);
     });
 
     internal sealed class Dialogs : IInputAssistanceDialogs

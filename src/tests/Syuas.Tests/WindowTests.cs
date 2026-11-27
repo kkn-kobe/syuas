@@ -260,9 +260,15 @@ public sealed class WindowTests
 
         // Instantiate and lay out every form without showing OS dialogs.
         foreach (var kind in new[] { AssistanceKind.Heading, AssistanceKind.Image, AssistanceKind.Include,
-            AssistanceKind.Link, AssistanceKind.CrossReference, AssistanceKind.Anchor, AssistanceKind.SourceBlock, AssistanceKind.Admonition })
+            AssistanceKind.Link, AssistanceKind.CrossReference, AssistanceKind.Anchor, AssistanceKind.SourceBlock,
+            AssistanceKind.Admonition, AssistanceKind.MermaidMessage, AssistanceKind.MermaidReply })
         {
-            var form = new InputFormViewModel(kind, new(0, 0, "", "\n", @"C:\Docs\main.adoc"));
+            var message = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply;
+            var context = new InsertionContext(0, 0, "", "\n", @"C:\Docs\main.adoc")
+            {
+                MermaidParticipants = message ? [new("U", "利用者"), new("S", "SYUAS")] : []
+            };
+            var form = new InputFormViewModel(kind, context);
             var dialog = new InputDialog(form);
             var panel = (FrameworkElement)dialog.Content;
             panel.Measure(new Size(620, 650));
@@ -280,6 +286,24 @@ public sealed class WindowTests
                     dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
                     Assert.Equal(combo.SelectedItem, field.Value);
                 }
+                else if (message)
+                {
+                    combo.SelectedIndex = field.Key == "From" ? 1 : 0;
+                    dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                    Assert.Equal(combo.SelectedItem, field.Value);
+                    if (field.Key == "To")
+                    {
+                        var editor = Assert.IsType<TextBox>(combo.Template.FindName("PART_EditableTextBox", combo));
+                        editor.Text = "Client";
+                        dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                        Assert.Equal("Client", field.Value);
+                    }
+                }
+            }
+            if (message)
+            {
+                form["Text"].Value = "完了";
+                Assert.Equal(kind == AssistanceKind.MermaidReply ? "S-->>Client: 完了\n" : "S->>Client: 完了\n", form.Preview);
             }
             if (kind == AssistanceKind.Image && Environment.GetEnvironmentVariable("SYUAS_DIALOG_SCREENSHOT") is { Length: > 0 } imagePath)
             {

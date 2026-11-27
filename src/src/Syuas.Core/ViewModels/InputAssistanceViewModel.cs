@@ -97,12 +97,13 @@ public sealed class InputAssistanceViewModel
 
         var revision = editor.ContentRevision;
         var context = new InsertionContext(body.InsertionOffset, 0, "", body.NewLine, documentPath());
-        var snippet = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply
-            ? dialogs.Show(kind, context)
+        var isMessage = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply;
+        var snippet = isMessage
+            ? dialogs.Show(kind, context with { MermaidParticipants = MermaidSnippets.FindParticipants(body.Text) })
             : MermaidSnippets.CreatePart(kind, body);
         if (snippet is not null && revision == editor.ContentRevision)
         {
-            if (kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply)
+            if (isMessage)
                 snippet = snippet with { Text = body.Indent + snippet.Text, CaretOffset = body.Indent.Length + snippet.CaretOffset };
             insertion.Apply(context, snippet);
         }

@@ -25,6 +25,7 @@
               </TextBox.Style>
             </TextBox>
             <ComboBox ItemsSource="{Binding Choices}" IsEditable="{Binding EditableChoice}"
+                      IsTextSearchEnabled="{Binding SearchChoices}"
                       Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Padding="6,4"
                       AutomationProperties.Name="{Binding Label}" Visibility="{Binding HasChoices, Converter={StaticResource Visible}}" />
           </Grid>

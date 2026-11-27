@@ -246,8 +246,8 @@ public sealed class MermaidPreviewTests
                 else
                 {
                     var reply = form.Title == "応答を挿入";
-                    form["From"].Value = reply ? "S" : "U";
-                    form["To"].Value = reply ? "U" : "S";
+                    form["From"].Value = reply ? "システム (S)" : "利用者 (U)";
+                    form["To"].Value = reply ? "利用者 (U)" : "システム (S)";
                     form["Text"].Value = reply ? "完了;番号#1" : "確認しました";
                 }
             } };
