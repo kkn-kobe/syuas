@@ -13,6 +13,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     private Task? initialization;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? documentPath;
+    private Action<int>? navigateSource;
     private long version;
     private bool disposed;
     private readonly PreviewDataMode dataMode;
@@ -36,15 +37,17 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     {
         version++;
         documentPath = null;
+        navigateSource = null;
         Browser.Visibility = System.Windows.Visibility.Hidden;
         Status.Text = "HTMLプレビューを更新しています…";
     }
 
-    public async Task RenderAsync(string source, string? path)
+    public async Task RenderAsync(string source, string? path, Action<int>? onNavigateSource = null)
     {
         if (disposed || dataMode == PreviewDataMode.Disabled) return;
         var requestVersion = ++version;
         documentPath = path;
+        navigateSource = onNavigateSource;
         Status.Text = "HTMLプレビューを更新しています…";
         try
         {
@@ -59,7 +62,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
                 if (disposed || requestVersion != version) return;
                 Browser.Visibility = System.Windows.Visibility.Visible;
             }
-            var request = JsonSerializer.Serialize(new { source, version = requestVersion, saved = path is not null,
+            var request = JsonSerializer.Serialize(new { source, version = requestVersion, saved = path is not null, canNavigateSource = onNavigateSource is not null,
                 resourceBase = $"https://{requestVersion}.document.syuas.local" });
             await Browser.ExecuteScriptAsync($"window.renderPreview({request});");
         }
@@ -125,6 +128,13 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         var type = message.GetProperty("type").GetString();
         if (type == "ready") { ready.TrySetResult(); return; }
         if (message.GetProperty("version").GetInt64() != version) return;
+        if (type == "navigateSource")
+        {
+            if (RenderedVersion == version && message.TryGetProperty("line", out var value) &&
+                value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var line) && line > 0)
+                navigateSource?.Invoke(line);
+            return;
+        }
         var details = message.GetProperty("message").GetString();
         if (type == "rendered")
         {
@@ -209,7 +219,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     public void Dispose()
     {
         if (disposed) return;
-        disposed = true; version++; ready.TrySetCanceled(); Browser.Dispose();
+        disposed = true; version++; navigateSource = null; ready.TrySetCanceled(); Browser.Dispose();
     }
 }
 

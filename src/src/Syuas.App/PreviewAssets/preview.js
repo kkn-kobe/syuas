@@ -13,7 +13,8 @@ a{color:#185fa9}pre{padding:16px;background:#edf2f8;overflow:auto}code{font-fami
 table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#e9eff7}
 td p{margin:0}.admonitionblock td.icon{width:80px;font-weight:bold}.admonitionblock{background:#f2f6fb}blockquote{border-left:4px solid #cbd5e1;padding-left:16px}
 .title{font-weight:600;color:#536579}hr{border:0;border-top:1px solid #dce3ec}
-.syuas-mermaid{margin:16px 0;overflow:auto}.mermaid-diagram{display:block;max-width:100%;height:auto}.mermaid-error{padding:12px;border-left:4px solid #b42318;background:#fff1ef;color:#8b1b13;white-space:pre-wrap}`;
+.syuas-mermaid{margin:16px 0;overflow:auto}.mermaid-diagram{display:block;max-width:100%;height:auto}.mermaid-error{padding:12px;border-left:4px solid #b42318;background:#fff1ef;color:#8b1b13;white-space:pre-wrap}
+.mermaid-source-button{margin-top:8px;padding:4px 10px;color:#174a8b;background:white;border:1px solid #7393bc;border-radius:3px;cursor:pointer;font:inherit}`;
 
 window.preparePreview = version => {
   latestVersion = version;
@@ -29,15 +30,16 @@ window.renderPreview = request => {
     const logger = new MemoryLogger();
     LoggerManager.setLogger(logger);
     try {
-      const diagrams = createMermaidPreview();
+      const diagrams = createMermaidPreview(request.source, request.canNavigateSource);
       const converted = await convert(request.source, {
         safe: request.saved ? 'server' : 'secure', backend: 'html5', standalone: false,
+        sourcemap: request.canNavigateSource,
         extension_registry: diagrams.registry,
         base_dir: request.resourceBase,
         attributes: { showtitle: true, 'max-include-depth': 10, 'webfonts!': '', 'source-highlighter!': '' }
       });
       if (request.version !== latestVersion) return;
-      const { html, messages: diagramMessages } = await diagrams.finish(converted, () => request.version === latestVersion);
+      const { html, messages: diagramMessages, sourceTargets } = await diagrams.finish(converted, () => request.version === latestVersion);
       if (request.version !== latestVersion) return;
       // Capture immediately before replacement, including scrolling during conversion.
       // Keep this position if a newer request supersedes the pending frame load.
@@ -51,6 +53,7 @@ window.renderPreview = request => {
 <base href="${request.resourceBase}/"><style>${css}</style></head><body>${html}</body></html>`;
       await loaded;
       if (request.version !== latestVersion) return;
+      addSourceButtons(frame.contentDocument, sourceTargets, request.version);
       // The frame load includes images (also the generated Mermaid SVG images).
       frame.contentWindow.scrollTo({ ...scrollPosition, behavior: 'instant' });
       canCaptureScroll = true;
@@ -62,6 +65,24 @@ window.renderPreview = request => {
     }
   });
 };
+
+function addSourceButtons(doc, targets, version) {
+  // Only generated diagnostics get callbacks. The document cannot provide
+  // a file path or a navigation command through its own HTML.
+  for (const { id, line } of targets) {
+    const error = doc?.getElementById(id);
+    if (!error?.classList.contains('mermaid-error')) continue;
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'mermaid-source-button';
+    button.textContent = 'ソースへ移動';
+    button.setAttribute('aria-label', `ソースへ移動（${line} 行目）`);
+    button.addEventListener('click', () => {
+      if (version === latestVersion) send({ type: 'navigateSource', version, line });
+    });
+    error.append(button);
+  }
+}
 
 frame.addEventListener('load', () => {
   const doc = frame.contentDocument;

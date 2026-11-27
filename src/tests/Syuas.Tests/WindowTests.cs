@@ -382,7 +382,11 @@ public sealed class WindowTests
         Assert.False(headerCheckBox.IsChecked);
         tableDialog.Close();
         VerifyTableEditingDialog();
-        if (Environment.GetEnvironmentVariable("SYUAS_WEBVIEW_SMOKE") is { Length: > 0 } smokeFolder) VerifyWebPreview(smokeFolder);
+        if (Environment.GetEnvironmentVariable("SYUAS_WEBVIEW_SMOKE") is { Length: > 0 } smokeFolder)
+        {
+            VerifyWebPreview(smokeFolder);
+            VerifyMermaidSourceNavigation(smokeFolder);
+        }
         if (Environment.GetEnvironmentVariable("SYUAS_TABLE_COMPATIBILITY_SMOKE") is { Length: > 0 } tablesFolder) TableRenderingChecks.Run(tablesFolder);
     }, timeoutSeconds: Environment.GetEnvironmentVariable("SYUAS_WEBVIEW_SMOKE") is { Length: > 0 } ? 60 : 20);
 
@@ -632,6 +636,57 @@ public sealed class WindowTests
                     path => Directory.Exists(Path.Combine(path, "Data")));
             }
             host.Close();
+        }
+    }
+
+    private static void VerifyMermaidSourceNavigation(string directory)
+    {
+        var root = Path.Combine(directory, "navigation-" + Guid.NewGuid().ToString("N"));
+        new SettingsStore(Path.Combine(root, "settings.json")).Save(new(false, PreviewDataMode.DeleteOnExit));
+        var window = new MainWindow([], null, null, root) { ShowInTaskbar = false, ShowActivated = false, Opacity = 0 };
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        var model = (MainViewModel)window.DataContext;
+        var editor = window.ActiveEditor;
+        var preview = (HtmlPreviewControl)((Border)window.FindName("PreviewHost")).Child;
+        var requests = 0;
+        const string button = "document.getElementById('preview').contentDocument.querySelector('.mermaid-source-button')";
+        window.Show();
+        try
+        {
+            editor.Text = "== Test\r\n\r\n[mermaid]\r\n----\r\nunknown diagram\r\n----";
+            model.IsPreviewVisible = true;
+            PumpUntil(window, () => preview.RenderedVersion > 0);
+            var browser = (Microsoft.Web.WebView2.Wpf.WebView2)preview.FindName("Browser");
+            browser.CoreWebView2.WebMessageReceived += (_, e) =>
+            {
+                if (e.WebMessageAsJson.Contains("\"navigateSource\"", StringComparison.Ordinal)) requests++;
+            };
+            ClickSource(1);
+            Assert.Equal(editor.Document.GetLineByNumber(5).Offset, editor.CaretOffset);
+
+            var originalRender = preview.RenderedVersion;
+            editor.Document.Insert(0, "\r\n");
+            editor.CaretOffset = 0;
+            ClickSource(2);
+            Assert.Equal(0, editor.CaretOffset);
+
+            PumpUntil(window, () => preview.RenderedVersion > originalRender);
+            ClickSource(3);
+            Assert.Equal(editor.Document.GetLineByNumber(6).Offset, editor.CaretOffset);
+        }
+        finally
+        {
+            editor.Document.UndoStack.MarkAsOriginalFile();
+            window.Close();
+            PumpUntil(window, () => closed);
+        }
+
+        void ClickSource(int expectedRequests)
+        {
+            var click = InspectPreview(preview, button + ".click()");
+            PumpUntil(window, () => click.IsCompleted && requests == expectedRequests);
+            click.GetAwaiter().GetResult();
         }
     }
 

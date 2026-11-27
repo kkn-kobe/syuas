@@ -198,6 +198,49 @@ public sealed class MermaidPreviewTests
             File.WriteAllText(Path.Combine(output, "diagram.adoc"), "[mermaid]\r\n----\r\nflowchart LR\r\nIncluded --> Local\r\n----\r\n");
             Render("include::diagram.adoc[]", Path.Combine(output, "main.adoc"));
             Pump(() => Eval<int>("document.getElementById('preview').contentDocument.querySelectorAll('img.mermaid-diagram').length") == 1);
+            if (!openSampleFirst)
+            {
+                File.WriteAllText(Path.Combine(output, "broken.adoc"), "[mermaid]\r\n----\r\nunknown diagram\r\n----\r\n");
+                var diagnostics = """
+                    = Source navigation
+
+                    include::broken.adoc[]
+
+                    .Main-file fallback
+                    [mermaid]
+                    ----
+                    unknown diagram
+                    ----
+
+                    .Main-file parse error
+                    [mermaid]
+                    ----
+                    flowchart LR
+                        A --> B
+                        B --> [missing node ID]
+                    ----
+                    """;
+                var visited = new List<int>();
+                Render(diagnostics, Path.Combine(output, "main.adoc"), visited.Add);
+                const string buttons = "document.getElementById('preview').contentDocument.querySelectorAll('.mermaid-source-button')";
+                Assert.Equal(3, Eval<int>("document.getElementById('preview').contentDocument.querySelectorAll('.mermaid-error').length"));
+                Assert.Equal(2, Eval<int>(buttons + ".length"));
+                Wait(browser.ExecuteScriptAsync(buttons + "[0].click()"));
+                Wait(browser.ExecuteScriptAsync(buttons + "[1].click()"));
+                Pump(() => visited.Count == 2);
+                Assert.Equal(new[] { 8, 16 }, visited);
+
+                // The outgoing page can still dispatch a click before its replacement.
+                var staleClickDelivered = false;
+                core.WebMessageReceived += (_, e) =>
+                {
+                    if (e.WebMessageAsJson.Contains("\"navigateSource\"", StringComparison.Ordinal)) staleClickDelivered = true;
+                };
+                preview.InvalidateDocument();
+                Wait(browser.ExecuteScriptAsync(buttons + "[0].click()"));
+                Pump(() => staleClickDelivered);
+                Assert.Equal(2, visited.Count);
+            }
             var old = preview.RenderAsync(source, null);
             var latest = preview.RenderAsync("== Latest document", null);
             WaitTask(old); WaitTask(latest);
@@ -205,10 +248,10 @@ public sealed class MermaidPreviewTests
             Assert.Equal(0, Eval<int>("document.getElementById('preview').contentDocument.querySelectorAll('img.mermaid-diagram').length"));
             Assert.Empty(remoteRequests);
 
-            void Render(string text, string? path = null)
+            void Render(string text, string? path = null, Action<int>? navigate = null)
             {
                 var previous = preview.RenderedVersion;
-                WaitTask(preview.RenderAsync(text, path));
+                WaitTask(preview.RenderAsync(text, path, navigate));
                 Pump(() => preview.RenderedVersion > previous || preview.StatusText.Contains("失敗") || preview.StatusText.Contains("できません"));
                 Assert.True(preview.RenderedVersion > previous, preview.StatusText);
             }

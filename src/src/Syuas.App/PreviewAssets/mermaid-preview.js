@@ -16,7 +16,7 @@ window.addEventListener('message', event => {
   if (!job || message.token !== job.token) return;
   pending.delete(message.id);
   clearTimeout(job.timer);
-  if (message.error) job.reject(new Error(String(message.error)));
+  if (message.error) job.reject(Object.assign(new Error(String(message.error)), { diagramLine: message.line }));
   else job.resolve(message.svg);
 });
 
@@ -58,28 +58,32 @@ async function render(source) {
 
 // Register on each conversion, so includes and nested AsciiDoc blocks use the
 // parser's normal rules and cannot reuse another document's placeholders.
-export function createMermaidPreview() {
+export function createMermaidPreview(documentSource, canNavigateSource) {
   const diagrams = [];
+  const documentLines = canNavigateSource ? documentSource.split(/\r\n?|\n/) : [];
   const prefix = `syuas-mermaid-${crypto.randomUUID()}-`;
   const registry = Extensions.create();
   registry.block('mermaid', function () {
     this.onContext('listing');
     this.parseContentAs('raw');
     this.process(async function (parent, reader, attrs) {
-      const source = (await reader.readLines()).join('\n');
+      const lines = await reader.readLines();
       const id = prefix + diagrams.length;
-      diagrams.push({ source, id });
       const title = attrs.title ? `<div class="title">${escape(attrs.title)}</div>` : '';
-      return this.createBlock(parent, 'pass', `${title}<div id="${id}" class="syuas-mermaid"></div>`, {});
+      const block = this.createBlock(parent, 'pass', `${title}<div id="${id}" class="syuas-mermaid"></div>`, {});
+      diagrams.push({ lines, block, id });
+      return block;
     });
   });
   return {
     registry,
     async finish(html, isCurrent) {
       const messages = [];
+      const sourceTargets = [];
       for (let i = 0; i < diagrams.length; i++) {
-        if (!isCurrent()) return { html, messages };
-        const { source, id } = diagrams[i];
+        if (!isCurrent()) return { html, messages, sourceTargets };
+        const { lines, block, id } = diagrams[i];
+        const source = lines.join('\n');
         let content;
         try {
           if (i >= MAX_DIAGRAMS) throw new Error(`1 文書の図は ${MAX_DIAGRAMS} 個までです。`);
@@ -96,11 +100,28 @@ export function createMermaidPreview() {
         } catch (error) {
           const message = `Mermaid 図 ${i + 1}: ${String(error.message ?? error).slice(0, 600)}`;
           messages.push(message);
-          content = `<div class="mermaid-error" role="alert">${escape(message)}</div><pre>${escape(source.slice(0, MAX_TEXT))}</pre>`;
+          const line = findSourceLine(documentLines, block.getSourceLocation(), lines, error.diagramLine);
+          if (line !== undefined) sourceTargets.push({ id, line });
+          content = `<div id="${id}" class="mermaid-error"><div role="alert">${escape(message)}</div></div><pre>${escape(source.slice(0, MAX_TEXT))}</pre>`;
         }
         html = html.replace(`<div id="${id}" class="syuas-mermaid"></div>`, () => `<div class="syuas-mermaid">${content}</div>`);
       }
-      return { html, messages };
+      return { html, messages, sourceTargets };
     }
   };
+}
+
+function findSourceLine(documentLines, cursor, diagramLines, errorLine) {
+  // The string passed to Asciidoctor has no file identity. Include cursors do.
+  if (!cursor || cursor.getFile() != null) return;
+  const opening = cursor.getLineNumber();
+  if (!Number.isSafeInteger(opening) || opening < 1) return;
+  const fence = documentLines[opening - 1]?.trimEnd();
+  // An include or conditional inside a diagram can change its source lines.
+  if (!fence || !/^-{4,}$/.test(fence) || documentLines[opening + diagramLines.length]?.trimEnd() !== fence ||
+      !diagramLines.every((line, i) => documentLines[opening + i]?.trimEnd() === line.trimEnd())) return;
+  if (Number.isSafeInteger(errorLine) && errorLine >= 1 && errorLine <= diagramLines.length)
+    return opening + errorLine;
+  const first = diagramLines.findIndex(line => line.trim() && !/^\s*%%(?!\s*\{)/.test(line));
+  return opening + Math.max(1, first + 1);
 }

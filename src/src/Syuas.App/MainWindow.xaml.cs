@@ -249,7 +249,20 @@ public partial class MainWindow : Window
         documentUpdate.Stop();
         if (closed || shuttingDown || applyingSettings) return;
         viewModel.Structure.Refresh();
-        if (viewModel.IsPreviewVisible) await HtmlPreview.RenderAsync(Editor.Text, viewModel.FilePath);
+        if (!viewModel.IsPreviewVisible) return;
+
+        var view = editorViews[viewModel.ActiveDocument];
+        var revision = view.Adapter.ContentRevision;
+        var path = viewModel.FilePath;
+        await HtmlPreview.RenderAsync(view.Editor.Text, path, line =>
+        {
+            // The editor may already have changed during the preview debounce.
+            if (closed || shuttingDown || applyingSettings || !viewModel.IsPreviewVisible || viewModel.IsRecoveryBusy ||
+                view.Editor != Editor || view.Adapter.ContentRevision != revision || viewModel.FilePath != path ||
+                line > view.Editor.Document.LineCount) return;
+            view.Adapter.Select(view.Editor.Document.GetLineByNumber(line).Offset, 0);
+            view.Editor.Focus();
+        });
     }
     private void OnRefreshPreview(object sender, RoutedEventArgs e)
     {

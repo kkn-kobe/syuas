@@ -16,6 +16,18 @@ const config = {
   flowchart: { htmlLabels: false }
 };
 let busy = false;
+
+function sourceErrorLine(source, error) {
+  // Jison reports a zero-based lexer line. Mermaid strips comment lines.
+  const input = source.trimStart();
+  if (!/^(?:flowchart|graph|sequenceDiagram)(?:[ \t;\n]|$)/.test(input) || /^\s*%%/m.test(source)) return;
+  const { line, text } = error?.hash ?? {};
+  if (!Number.isInteger(line) || line < 0 || typeof text !== 'string' || !text.trim() || /[\r\n]/.test(text) ||
+      !input.split('\n')[line]?.includes(text)) return;
+  const leadingLines = source.slice(0, source.length - input.length).split('\n').length - 1;
+  return leadingLines + line + 1;
+}
+
 window.addEventListener('message', async event => {
   if (event.source !== parent || event.origin !== 'https://app.syuas.local' || busy) return;
   const request = event.data;
@@ -50,6 +62,7 @@ window.addEventListener('message', async event => {
     response.svg = new XMLSerializer().serializeToString(svg);
   } catch (error) {
     response.error = String(error.message ?? error).slice(0, 600);
+    response.line = sourceErrorLine(request.source, error);
   } finally {
     document.body.replaceChildren();
     busy = false;
