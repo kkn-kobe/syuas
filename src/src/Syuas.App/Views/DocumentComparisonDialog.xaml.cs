@@ -12,7 +12,7 @@ public partial class DocumentComparisonDialog : Window
         DataContext = comparison;
         LocalEditor.Text = comparison.EditorText;
         DiskEditor.Text = comparison.DiskSnapshot.Text;
-        LocalEditor.SyntaxHighlighting = AsciiDocHighlighting.Load();
-        DiskEditor.SyntaxHighlighting = LocalEditor.SyntaxHighlighting;
+        AsciiDocHighlighting.Apply(LocalEditor);
+        AsciiDocHighlighting.Apply(DiskEditor);
     }
 }

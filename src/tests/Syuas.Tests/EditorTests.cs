@@ -173,6 +173,94 @@ public sealed class EditorTests
     });
 
     [Fact]
+    public void MermaidHighlightsDiagramSyntaxButKeepsLabelsAndCommentsTogether() => Sta.Run(() =>
+    {
+        var document = new TextDocument("""
+            [mermaid]
+            ----
+            flowchart LR
+            A["class ] --> %%"] -->|確認後| D{条件}
+            %% participant A --> B
+            ----
+            [mermaid]
+            ----
+            sequenceDiagram
+            participant U as classDiagram
+            U-->>S: actor --> label
+            ----
+            [mermaid]
+            ----
+            classDiagram
+            class Base["基底"]
+            Base <|-- Derived
+            ----
+            [mermaid]
+            ----
+            stateDiagram-v2
+            state "編集中" as Editing
+            [*] --> Editing
+            ----
+            == AsciiDoc
+            [source,mermaid]
+            ----
+            flowchart LR
+            ----
+            """);
+        using var highlighter = new DocumentHighlighter(document, AsciiDocHighlighting.Load());
+        string[] Tokens(int line, string color) => highlighter.HighlightLine(line).Sections
+            .Where(section => section.Color.Name == color).Select(section => document.GetText(section.Offset, section.Length)).ToArray();
+
+        Assert.Equal(new[] { "flowchart", "LR" }, Tokens(3, "MermaidKeyword"));
+        Assert.Equal(new[] { "-->" }, Tokens(4, "MermaidArrow"));
+        Assert.Equal(new[] { "[\"class ] --> %%\"]", "|確認後|", "{条件}" }, Tokens(4, "MermaidLabel"));
+        Assert.Equal(new[] { "%% participant A --> B" }, Tokens(5, "MermaidComment"));
+        Assert.Empty(Tokens(5, "MermaidKeyword"));
+        Assert.Equal(new[] { "sequenceDiagram" }, Tokens(9, "MermaidKeyword"));
+        Assert.Equal(new[] { "participant", "as" }, Tokens(10, "MermaidKeyword"));
+        Assert.Equal(new[] { "classDiagram" }, Tokens(10, "MermaidLabel"));
+        Assert.Equal(new[] { "-->>" }, Tokens(11, "MermaidArrow"));
+        Assert.Equal(new[] { ": actor --> label" }, Tokens(11, "MermaidLabel"));
+        Assert.Equal(new[] { "classDiagram" }, Tokens(15, "MermaidKeyword"));
+        Assert.Equal(new[] { "<|--" }, Tokens(17, "MermaidArrow"));
+        Assert.Equal(new[] { "stateDiagram-v2" }, Tokens(21, "MermaidKeyword"));
+        Assert.Contains("\"編集中\"", Tokens(22, "MermaidLabel"));
+        Assert.Equal(new[] { "[*]", "-->" }, Tokens(23, "MermaidArrow"));
+        Assert.Equal(new[] { "== AsciiDoc" }, Tokens(25, "Title"));
+        Assert.Equal(new[] { "flowchart LR" }, Tokens(28, "Code"));
+        Assert.Empty(Tokens(28, "MermaidKeyword"));
+    });
+
+    [Fact]
+    public void MermaidColoringTracksFenceLengthAndRecoversWhenEditingTheBlock() => Sta.Run(() =>
+    {
+        var view = new TextEditor();
+        AsciiDocHighlighting.Apply(view);
+        view.Text = "[mermaid]\r\n------\r\nflowchart LR\r\n----\r\nA --> B\r\n------ \t\r\n" +
+            "----\r\nflowchart LR\r\n----\r\n== Heading";
+        var highlighter = Assert.IsAssignableFrom<IHighlighter>(
+            view.TextArea.TextView.Services.GetService(typeof(IHighlighter)));
+        string[] Colors(int line) => highlighter.HighlightLine(line).Sections.Select(section => section.Color.Name).ToArray();
+        Assert.Contains("MermaidKeyword", Colors(3));
+        Assert.Contains("MermaidArrow", Colors(5));
+        Assert.Contains("Delimiter", Colors(6));
+        Assert.Equal(new[] { "Code" }, Colors(8));
+        Assert.Contains("Title", Colors(10));
+
+        var document = view.Document;
+        document.Remove(document.GetLineByNumber(6).Offset, 1);
+        Assert.DoesNotContain("Title", Colors(10));
+        document.Insert(document.GetLineByNumber(6).Offset, "-");
+        Assert.Contains("Title", Colors(10));
+
+        view.Text = "[mermaid]\n== Heading\n\n/////\n[mermaid]\n----\nsequenceDiagram\n----\n/////\n\n";
+        Assert.Contains("Title", Colors(2));
+        Assert.Equal(new[] { "Comment" }, Colors(7));
+        view.Text += "[mermaid]\n-----\nsequenceDiagram\n    participant U as 日本語";
+        Assert.Contains("MermaidKeyword", Colors(13));
+        Assert.Contains("MermaidLabel", Colors(14));
+    });
+
+    [Fact]
     public void ContentRevisionIgnoresSelectionAndSaveMarkersButTracksUndoRedo() => Sta.Run(() =>
     {
         using var editor = new AvalonEditAdapter(new TextEditor());

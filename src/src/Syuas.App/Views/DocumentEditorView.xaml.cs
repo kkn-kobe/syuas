@@ -14,7 +14,7 @@ public partial class DocumentEditorView : UserControl, IDisposable
     public DocumentEditorView()
     {
         InitializeComponent();
-        Editor.SyntaxHighlighting = AsciiDocHighlighting.Load();
+        AsciiDocHighlighting.Apply(Editor);
         Editor.Options.IndentationSize = 4;
         Editor.Options.ConvertTabsToSpaces = false;
         Adapter = new(Editor);

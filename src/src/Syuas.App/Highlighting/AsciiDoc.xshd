@@ -7,23 +7,60 @@
   <Color name="Admonition" foreground="#A43D18" fontWeight="bold" />
   <Color name="Comment" foreground="#65805C" fontStyle="italic" />
   <Color name="Code" foreground="#536579" />
+  <Color name="MermaidKeyword" foreground="#174A8B" fontWeight="bold" />
+  <Color name="MermaidArrow" foreground="#68429B" />
+  <Color name="MermaidLabel" foreground="#276554" />
+  <Color name="MermaidComment" foreground="#667152" fontStyle="italic" />
   <RuleSet>
     <Span color="Comment" multiline="true">
       <Begin>^////\s*$</Begin><End>^////\s*$</End>
     </Span>
     <Rule color="Comment">^//.*$</Rule>
+    <!-- Wait one line for the opening fence. After its nested span closes,
+         leave the Mermaid context at the end of that same line. -->
+    <Span multiline="true" ruleSet="MermaidOpening">
+      <Begin color="Attribute">^\[mermaid\][ \t]*$</Begin>
+      <End>^(?!-{4,}[ \t]*$)|(?&lt;=-)[ \t]*$</End>
+    </Span>
     <Span color="Code" multiline="true">
       <Begin color="Delimiter">^----\s*$</Begin><End color="Delimiter">^----\s*$</End>
     </Span>
     <Span color="Code" multiline="true">
       <Begin color="Delimiter">^\.\.\.\.\s*$</Begin><End color="Delimiter">^\.\.\.\.\s*$</End>
     </Span>
+    <Span color="Code" multiline="true">
+      <Begin color="Delimiter">^\+\+\+\+\s*$</Begin><End color="Delimiter">^\+\+\+\+\s*$</End>
+    </Span>
+    <Span color="Code" multiline="true">
+      <Begin color="Delimiter">^```[^`]*$</Begin><End color="Delimiter">^```[ \t]*$</End>
+    </Span>
     <Rule color="Title">^={1,6}\s+.+$</Rule>
-    <Rule color="Delimiter">^(\|===|====|____|\*\*\*\*|\+\+\+\+)\s*$</Rule>
+    <Rule color="Delimiter">^(\|===|====|____|\*\*\*\*)\s*$</Rule>
     <Rule color="Attribute">^:[^:\s]+:.*$</Rule>
     <Rule color="Attribute">^\[[^\]]*\]\s*$</Rule>
     <Rule color="Macro">\b(include::|image::?|link:|xref:)[^\s\[]+\[[^\]]*\]</Rule>
     <Rule color="Macro">https?://[^\s\[]+(\[[^\]]*\])?</Rule>
     <Rule color="Admonition">^(NOTE|TIP|IMPORTANT|CAUTION|WARNING):</Rule>
+  </RuleSet>
+  <RuleSet name="MermaidOpening">
+    <Span multiline="true" ruleSet="MermaidBody">
+      <Begin color="Delimiter">^----[ \t]*$</Begin>
+      <End color="Delimiter">^----(?=[ \t]*$)</End>
+    </Span>
+  </RuleSet>
+  <RuleSet name="MermaidQuotes">
+    <Span begin="&quot;" end="&quot;" />
+  </RuleSet>
+  <RuleSet name="MermaidBody">
+    <Span color="MermaidComment" begin="^[ \t]*%%" />
+    <Span color="MermaidLabel" begin="\[(?!\*\])" end="\]" ruleSet="MermaidQuotes" />
+    <Span color="MermaidLabel" begin="(?&lt;=\w)\{(?=[^}])" end="\}" ruleSet="MermaidQuotes" />
+    <Span color="MermaidLabel" begin="(?&lt;=\w)\((?=[^)])" end="\)" ruleSet="MermaidQuotes" />
+    <Span color="MermaidLabel" begin="(?&lt;=(?:--&gt;|---|==&gt;)[ \t]*)\|" end="\|" ruleSet="MermaidQuotes" />
+    <Span color="MermaidLabel" begin="&quot;" end="&quot;" />
+    <Span color="MermaidLabel" begin="(?&lt;=^[ \t]*(?:create[ \t]+)?(?:participant|actor)[ \t]+\w+[ \t]+as[ \t])(?=.)" />
+    <Span color="MermaidLabel" begin="(?&lt;!:):(?!:)" />
+    <Rule color="MermaidKeyword">(?&lt;![\w-])(?:flowchart|graph|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|direction|subgraph|end|participant|actor|as|activate|deactivate|autonumber|note|Note|loop|alt|else|opt|par|and|class|state|style|classDef|linkStyle|TB|TD|BT|RL|LR)(?![\w-])</Rule>
+    <Rule color="MermaidArrow">(?&lt;!-)(?:&lt;\|--|--\|&gt;|&lt;\.\.|\.\.&gt;|o--|--o|\*--|--\*|-{1,}&gt;{1,2}|--?[x)]|-\.+-&gt;|==&gt;|---|--|\.\.|\[\*\])(?!-)</Rule>
   </RuleSet>
 </SyntaxDefinition>
