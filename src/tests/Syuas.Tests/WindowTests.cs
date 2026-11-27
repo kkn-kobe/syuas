@@ -261,12 +261,12 @@ public sealed class WindowTests
         // Instantiate and lay out every form without showing OS dialogs.
         foreach (var kind in new[] { AssistanceKind.Heading, AssistanceKind.Image, AssistanceKind.Include,
             AssistanceKind.Link, AssistanceKind.CrossReference, AssistanceKind.Anchor, AssistanceKind.SourceBlock,
-            AssistanceKind.Admonition, AssistanceKind.MermaidMessage, AssistanceKind.MermaidReply })
+            AssistanceKind.Admonition, AssistanceKind.MermaidMessage, AssistanceKind.MermaidReply, AssistanceKind.MermaidConnection })
         {
-            var message = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply;
+            var hasEndpoints = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply or AssistanceKind.MermaidConnection;
             var context = new InsertionContext(0, 0, "", "\n", @"C:\Docs\main.adoc")
             {
-                MermaidParticipants = message ? [new("U", "利用者"), new("S", "SYUAS")] : []
+                MermaidEndpoints = hasEndpoints ? [new("U", "利用者"), new("S", "SYUAS")] : []
             };
             var form = new InputFormViewModel(kind, context);
             var dialog = new InputDialog(form);
@@ -286,7 +286,7 @@ public sealed class WindowTests
                     dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
                     Assert.Equal(combo.SelectedItem, field.Value);
                 }
-                else if (message)
+                else if (hasEndpoints)
                 {
                     combo.SelectedIndex = field.Key == "From" ? 1 : 0;
                     dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
@@ -300,7 +300,11 @@ public sealed class WindowTests
                     }
                 }
             }
-            if (message)
+            if (kind == AssistanceKind.MermaidConnection)
+            {
+                Assert.Equal("S --> Client\n", form.Preview);
+            }
+            else if (hasEndpoints)
             {
                 form["Text"].Value = "完了";
                 Assert.Equal(kind == AssistanceKind.MermaidReply ? "S-->>Client: 完了\n" : "S->>Client: 完了\n", form.Preview);

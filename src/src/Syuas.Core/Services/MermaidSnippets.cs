@@ -22,17 +22,20 @@ internal static class MermaidSnippets
 
     internal static string[] TemplateNames() => Templates.Select(template => template.Name).ToArray();
 
-    internal static IReadOnlyList<MermaidParticipant> FindParticipants(string source)
+    internal static IReadOnlyList<MermaidEndpoint> FindParticipants(string source)
     {
         // Read simple, standalone declarations. Message text and comment lines are not candidates.
-        return source.Split('\n')
+        var participants = source.Split('\n')
             .Select(line => ParticipantDeclaration.Match(line.Trim()))
             .Where(match => match.Success)
-            .Select(match => new MermaidParticipant(match.Groups["id"].Value, match.Groups["alias"].Value.Trim()))
-            .GroupBy(participant => participant.Id, StringComparer.Ordinal)
-            .Select(group => group.LastOrDefault(participant => participant.Alias.Length > 0) ?? group.First())
-            .ToArray();
+            .Select(match => new MermaidEndpoint(match.Groups["id"].Value, match.Groups["alias"].Value.Trim()));
+        return PreferredLabels(participants);
     }
+
+    internal static MermaidEndpoint[] PreferredLabels(IEnumerable<MermaidEndpoint> endpoints) => endpoints
+        .GroupBy(endpoint => endpoint.Id, StringComparer.Ordinal)
+        .Select(group => group.LastOrDefault(endpoint => endpoint.Label.Length > 0) ?? group.First())
+        .ToArray();
 
     internal static InsertionSnippet CreateDiagram(string name, string title, string newLine)
     {

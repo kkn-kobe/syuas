@@ -141,7 +141,8 @@ public sealed class InsertionTests
         editor.Load(source);
         editor.Select(source.IndexOf("Decision", StringComparison.Ordinal) + 3, 4);
         var vm = new InputAssistanceViewModel(editor, () => null, new Dialogs());
-        Assert.Equal(new[] { AssistanceKind.MermaidProcess, AssistanceKind.MermaidDecision }, vm.GetMermaidParts().Select(part => part.Kind));
+        Assert.Equal(new[] { AssistanceKind.MermaidProcess, AssistanceKind.MermaidDecision, AssistanceKind.MermaidConnection },
+            vm.GetMermaidParts().Select(part => part.Kind));
         vm.Insert(AssistanceKind.MermaidParticipant);
         Assert.Equal(source, editor.Text);
         vm.Insert(AssistanceKind.MermaidDecision);
@@ -230,6 +231,34 @@ public sealed class InsertionTests
         } };
         new InputAssistanceViewModel(editor, () => null, dialogs).Insert(AssistanceKind.MermaidMessage);
         Assert.EndsWith("    U->>S: もう一度確認\n----", editor.Text);
+    });
+
+    [Fact]
+    public void MermaidConnectionUsesNodesFromTheActiveFlowchartAndIsOneUndo() => Sta.Run(() =>
+    {
+        const string source = "[mermaid]\r\n----\r\nflowchart LR\r\nOther[別の図]\r\n----\r\n\r\n" +
+            "[mermaid]\r\n----\r\n%% Comment[除外]\r\nflowchart LR\r\n" +
+            "  A[開始]-->B(\"処理 (一次)\") -->|\"Fake[矢印のラベル]\"| C\r\n" +
+            "  C[終了]\r\n  subgraph Group[まとまり]\r\n    D{条件};\r\n  end\r\n----";
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("A[開始]", StringComparison.Ordinal), 0);
+        var dialogs = new Dialogs { Configure = form =>
+        {
+            Assert.Equal(new[] { "開始 (A)", "処理 (一次) (B)", "終了 (C)", "条件 (D)" }, form["From"].Choices);
+            Assert.Equal(form["From"].Choices, form["To"].Choices);
+            form["From"].Value = "処理 (一次) (B)";
+            form["To"].Value = "条件 (D)";
+            form["Text"].Value = "#1;";
+            Assert.False(form.InsertCommand.CanExecute(null));
+            form["Text"].Value = "確認後";
+        } };
+        var vm = new InputAssistanceViewModel(editor, () => null, dialogs);
+        vm.Insert(AssistanceKind.MermaidConnection);
+        Assert.Equal(source.Insert(source.LastIndexOf("----", StringComparison.Ordinal), "  B -->|確認後| D\r\n"), editor.Text);
+        editor.Undo();
+        Assert.Equal(source, editor.Text);
+        Assert.False(editor.CanUndo);
     });
 
     internal sealed class Dialogs : IInputAssistanceDialogs

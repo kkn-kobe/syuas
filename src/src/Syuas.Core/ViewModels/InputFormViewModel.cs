@@ -23,6 +23,7 @@ public sealed class InputFormViewModel : ObservableObject
             AssistanceKind.MermaidDiagram => "Mermaid図",
             AssistanceKind.MermaidMessage => "メッセージを挿入",
             AssistanceKind.MermaidReply => "応答を挿入",
+            AssistanceKind.MermaidConnection => "フローチャートの接続を挿入",
             _ => throw new ArgumentException("ダイアログを使用しない操作です。")
         };
         InsertCommand = new(_ => CloseRequested?.Invoke(this, EventArgs.Empty), _ => Snippet is not null);
@@ -88,10 +89,12 @@ public sealed class InputFormViewModel : ObservableObject
                 break;
             case AssistanceKind.MermaidMessage:
             case AssistanceKind.MermaidReply:
-                var participants = context.MermaidParticipants.Select(participant => participant.DisplayName).ToArray();
-                Add(new("From", "送信元", choices: participants, editableChoice: true) { SearchChoices = false });
-                Add(new("To", "宛先", choices: participants, editableChoice: true) { SearchChoices = false });
-                Add(new("Text", "本文"));
+            case AssistanceKind.MermaidConnection:
+                var connection = kind == AssistanceKind.MermaidConnection;
+                var endpoints = context.MermaidEndpoints.Select(endpoint => endpoint.DisplayName).ToArray();
+                Add(new("From", connection ? "接続元" : "送信元", choices: endpoints, editableChoice: true) { SearchChoices = false });
+                Add(new("To", connection ? "接続先" : "宛先", choices: endpoints, editableChoice: true) { SearchChoices = false });
+                Add(new("Text", connection ? "矢印のラベル（任意）" : "本文"));
                 break;
         }
         foreach (var field in fields)
@@ -126,9 +129,12 @@ public sealed class InputFormViewModel : ObservableObject
         AssistanceKind.Image or AssistanceKind.Include => context.DocumentPath is null
             ? "文書は未保存です。相対パスを選んでも絶対パスを挿入します。相対パスを使う場合は先に文書を保存してください。"
             : "相対パスは現在の文書のフォルダーを基準に生成します。",
-        AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply => context.MermaidParticipants.Count > 0
+        AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply => context.MermaidEndpoints.Count > 0
             ? "送信元と宛先を一覧から選ぶか、参加者IDを直接入力します。生成した行は図の末尾に追加されます。"
             : "送信元と宛先の参加者IDを入力してください。生成した行は図の末尾に追加されます。",
+        AssistanceKind.MermaidConnection => context.MermaidEndpoints.Count > 0
+            ? "接続元と接続先を一覧から選ぶか、ノードIDを直接入力します。矢印は図の末尾に追加されます。"
+            : "接続元と接続先のノードIDを入力してください。矢印は図の末尾に追加されます。",
         _ => "生成結果を確認して挿入します。選択中の文章は置き換えられます。"
     };
     public string Error { get; private set; } = "";
@@ -137,10 +143,10 @@ public sealed class InputFormViewModel : ObservableObject
     public RelayCommand InsertCommand { get; }
     public InputField this[string key] => fields.Single(f => f.Key == key);
     private string Value(string key) => this[key].Value;
-    private string ParticipantId(string key)
+    private string EndpointId(string key)
     {
         var value = Value(key).Trim();
-        return context.MermaidParticipants.FirstOrDefault(participant => participant.DisplayName == value)?.Id ?? value;
+        return context.MermaidEndpoints.FirstOrDefault(endpoint => endpoint.DisplayName == value)?.Id ?? value;
     }
 
     private void Add(InputField field) => fields.Add(field);
@@ -189,7 +195,9 @@ public sealed class InputFormViewModel : ObservableObject
             case AssistanceKind.MermaidMessage:
             case AssistanceKind.MermaidReply:
                 return MermaidSnippets.CreateMessage(kind == AssistanceKind.MermaidReply,
-                    ParticipantId("From"), ParticipantId("To"), Value("Text"), context.NewLine);
+                    EndpointId("From"), EndpointId("To"), Value("Text"), context.NewLine);
+            case AssistanceKind.MermaidConnection:
+                return MermaidFlowchart.CreateConnection(EndpointId("From"), EndpointId("To"), Value("Text"), context.NewLine);
             default: throw new ArgumentOutOfRangeException();
         }
     }

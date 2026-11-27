@@ -14,7 +14,8 @@ public sealed class InputAssistanceViewModel
     private static readonly (AssistanceKind Kind, string Label)[] FlowchartParts =
     [
         (AssistanceKind.MermaidProcess, "処理"),
-        (AssistanceKind.MermaidDecision, "条件分岐")
+        (AssistanceKind.MermaidDecision, "条件分岐"),
+        (AssistanceKind.MermaidConnection, "接続…")
     ];
     private static readonly (AssistanceKind Kind, string Label)[] SequenceParts =
     [
@@ -41,7 +42,7 @@ public sealed class InputAssistanceViewModel
     public void Insert(AssistanceKind kind)
     {
         if (kind is AssistanceKind.MermaidProcess or AssistanceKind.MermaidDecision or AssistanceKind.MermaidParticipant
-            or AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply)
+            or AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply or AssistanceKind.MermaidConnection)
         {
             InsertMermaidPart(kind);
             return;
@@ -97,13 +98,18 @@ public sealed class InputAssistanceViewModel
 
         var revision = editor.ContentRevision;
         var context = new InsertionContext(body.InsertionOffset, 0, "", body.NewLine, documentPath());
-        var isMessage = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply;
-        var snippet = isMessage
-            ? dialogs.Show(kind, context with { MermaidParticipants = MermaidSnippets.FindParticipants(body.Text) })
+        var endpoints = kind switch
+        {
+            AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply => MermaidSnippets.FindParticipants(body.Text),
+            AssistanceKind.MermaidConnection => MermaidFlowchart.FindNodes(body.Text),
+            _ => null
+        };
+        var snippet = endpoints is not null
+            ? dialogs.Show(kind, context with { MermaidEndpoints = endpoints })
             : MermaidSnippets.CreatePart(kind, body);
         if (snippet is not null && revision == editor.ContentRevision)
         {
-            if (isMessage)
+            if (endpoints is not null)
                 snippet = snippet with { Text = body.Indent + snippet.Text, CaretOffset = body.Indent.Length + snippet.CaretOffset };
             insertion.Apply(context, snippet);
         }

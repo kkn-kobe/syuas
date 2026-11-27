@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using ICSharpCode.AvalonEdit;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -139,6 +140,9 @@ public sealed class MermaidPreviewTests
                 var generatedSvgs = Eval<string[]>("Array.from(document.getElementById('preview').contentDocument.querySelectorAll('img.mermaid-diagram')).map(i=>decodeURIComponent(i.src.slice(i.src.indexOf(',')+1)))");
                 Assert.Equal(4, generatedSvgs.Length);
                 Assert.Contains("いいえの場合", generatedSvgs[0]);
+                var flowchartLabels = XDocument.Parse(generatedSvgs[0]).Descendants()
+                    .Where(element => element.Name.LocalName == "text").Select(element => element.Value).ToArray();
+                Assert.Contains("確認後 | #1 (完了);", flowchartLabels);
                 Assert.Contains("参加者", generatedSvgs[1]);
                 Assert.Contains("確認しました", generatedSvgs[1]);
                 Assert.Contains("完了;番号#1", generatedSvgs[1]);
@@ -242,6 +246,12 @@ public sealed class MermaidPreviewTests
                 {
                     form["Type"].Value = type;
                     form["Title"].Value = type;
+                }
+                else if (type == "フローチャート")
+                {
+                    form["From"].Value = "処理 (B)";
+                    form["To"].Value = "条件 (Decision)";
+                    form["Text"].Value = "確認後 | #1 (完了);";
                 }
                 else
                 {
