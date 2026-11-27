@@ -11,6 +11,17 @@ public interface IInputAssistanceDialogs
 
 public sealed class InputAssistanceViewModel
 {
+    private static readonly (AssistanceKind Kind, string Label)[] FlowchartParts =
+    [
+        (AssistanceKind.MermaidProcess, "処理"),
+        (AssistanceKind.MermaidDecision, "条件分岐")
+    ];
+    private static readonly (AssistanceKind Kind, string Label)[] SequenceParts =
+    [
+        (AssistanceKind.MermaidParticipant, "参加者"),
+        (AssistanceKind.MermaidMessage, "メッセージ…"),
+        (AssistanceKind.MermaidReply, "応答…")
+    ];
     private readonly IEditorAdapter editor;
     private readonly Func<string?> documentPath;
     private readonly IInputAssistanceDialogs dialogs;
@@ -29,6 +40,13 @@ public sealed class InputAssistanceViewModel
 
     public void Insert(AssistanceKind kind)
     {
+        if (kind is AssistanceKind.MermaidProcess or AssistanceKind.MermaidDecision or AssistanceKind.MermaidParticipant
+            or AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply)
+        {
+            InsertMermaidPart(kind);
+            return;
+        }
+        var revision = editor.ContentRevision;
         var context = insertion.Capture(kind, documentPath());
         InsertionSnippet? snippet;
         if (kind is AssistanceKind.Bold or AssistanceKind.Italic or AssistanceKind.Monospace)
@@ -56,7 +74,38 @@ public sealed class InputAssistanceViewModel
             snippet = new(text, InputFormViewModel.ContentStart(text, context.NewLine, false), true);
         }
         else snippet = dialogs.Show(kind, context);
-        if (snippet is not null) insertion.Apply(context, snippet);
+        if (snippet is not null && revision == editor.ContentRevision) insertion.Apply(context, snippet);
+        FocusRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<(AssistanceKind Kind, string Label)> GetMermaidParts() => Parts(FindMermaidBody());
+
+    private MermaidBody? FindMermaidBody() =>
+        MermaidBlockLocator.Locate(editor.Text, editor.SelectionStart, editor.SelectionLength);
+
+    private static IReadOnlyList<(AssistanceKind Kind, string Label)> Parts(MermaidBody? body) => body?.Kind switch
+    {
+        MermaidBodyKind.Flowchart => FlowchartParts,
+        MermaidBodyKind.Sequence => SequenceParts,
+        _ => []
+    };
+
+    private void InsertMermaidPart(AssistanceKind kind)
+    {
+        var body = FindMermaidBody();
+        if (body is null || !Parts(body).Any(part => part.Kind == kind)) return;
+
+        var revision = editor.ContentRevision;
+        var context = new InsertionContext(body.InsertionOffset, 0, "", body.NewLine, documentPath());
+        var snippet = kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply
+            ? dialogs.Show(kind, context)
+            : MermaidSnippets.CreatePart(kind, body);
+        if (snippet is not null && revision == editor.ContentRevision)
+        {
+            if (kind is AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply)
+                snippet = snippet with { Text = body.Indent + snippet.Text, CaretOffset = body.Indent.Length + snippet.CaretOffset };
+            insertion.Apply(context, snippet);
+        }
         FocusRequested?.Invoke(this, EventArgs.Empty);
     }
 

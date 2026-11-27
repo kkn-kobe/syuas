@@ -1,6 +1,8 @@
+using System.Windows;
 using System.Windows.Controls;
 using Syuas.App.Adapters;
 using Syuas.App.Highlighting;
+using Syuas.Core.ViewModels;
 
 namespace Syuas.App.Views;
 
@@ -17,6 +19,17 @@ public partial class DocumentEditorView : UserControl, IDisposable
         Editor.Options.ConvertTabsToSpaces = false;
         Adapter = new(Editor);
     }
+    private void OnEditorMenuOpened(object sender, RoutedEventArgs e)
+    {
+        MermaidPartsMenu.Items.Clear();
+        if (!Editor.IsReadOnly && Editor.DataContext is DocumentTabViewModel { Assistance: { } assistance })
+        {
+            foreach (var part in assistance.GetMermaidParts())
+                MermaidPartsMenu.Items.Add(new MenuItem { Header = part.Label, Command = assistance.InsertCommand, CommandParameter = part.Kind });
+        }
+        MermaidPartsMenu.Visibility = MermaidPartsMenu.HasItems ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public void HideEditor()
     {
         horizontalOffset = Editor.HorizontalOffset;

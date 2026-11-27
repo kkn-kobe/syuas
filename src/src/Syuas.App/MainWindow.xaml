@@ -68,6 +68,7 @@
         <MenuItem Header="見出し…" Command="{Binding Assistance.InsertCommand}" CommandParameter="Heading" />
         <MenuItem Header="表…" Command="{Binding Assistance.InsertCommand}" CommandParameter="Table" />
         <MenuItem Header="画像…" Command="{Binding Assistance.InsertCommand}" CommandParameter="Image" />
+        <MenuItem Header="Mermaid図…" Command="{Binding Assistance.InsertCommand}" CommandParameter="MermaidDiagram" />
         <MenuItem Header="外部ファイル参照 (include)…" Command="{Binding Assistance.InsertCommand}" CommandParameter="Include" />
         <MenuItem Header="リンク…" Command="{Binding Assistance.InsertCommand}" CommandParameter="Link" />
         <MenuItem Header="相互参照 (xref)…" Command="{Binding Assistance.InsertCommand}" CommandParameter="CrossReference" />

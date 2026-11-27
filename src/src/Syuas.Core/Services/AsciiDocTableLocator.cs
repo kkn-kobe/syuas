@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Syuas.Core.Models;
+using static Syuas.Core.Services.AsciiDocBlockSyntax;
 
 namespace Syuas.Core.Services;
 
@@ -10,7 +11,6 @@ public static class AsciiDocTableLocator
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex Anchor = new(@"\A(?:\[\[[^\]\s,]+(?:,[^\]]*)?\]\]|\[#[^\]\s]+\])\z", Options);
     private static readonly Regex ConditionalStart = new(@"\A(?:ifdef|ifndef|ifeval)::", Options);
-    private static readonly Regex Fence = new(@"\A(?<delimiter>`{3,}|~{3,})(?<info>.*)\z", Options);
 
     public static TableLocationResult Locate(string source, int selectionStart, int selectionLength = 0)
     {
@@ -129,43 +129,7 @@ public static class AsciiDocTableLocator
         return separator >= 0 && line[..separator].All(c => char.IsAsciiDigit(c) || c is '.' or '+');
     }
 
-    private static Block? ReadBlock(string text)
-    {
-        var trimmed = text.TrimEnd();
-        var fence = Fence.Match(trimmed);
-        if (fence.Success) return new(fence.Groups["delimiter"].Value, false, true);
-        if (trimmed == "--") return new(trimmed, true);
-        if (trimmed.Length >= 4 && trimmed.All(c => c == trimmed[0]) && "-./+=_*".Contains(trimmed[0]))
-            return new(trimmed, "=_*".Contains(trimmed[0]));
-        if (trimmed.Length >= 4 && "|!,;:".Contains(trimmed[0]) && trimmed[1..].All(c => c == '='))
-            return new(trimmed, false);
-        return null;
-    }
-    private sealed record Block(string Delimiter, bool Compound, bool IsFence = false)
-    {
-        public bool Closes(string line)
-        {
-            var trimmed = line.TrimEnd();
-            return IsFence ? trimmed.Length >= Delimiter.Length && trimmed.All(c => c == Delimiter[0]) : trimmed == Delimiter;
-        }
-    }
-    private sealed record Line(string Text, int Start, int End, int Next);
     private sealed record Candidate(int StartLineIndex, int Start, int End, int SelectionEnd, TableEditDiagnostic? Error);
-    private static List<Line> ReadLines(string source)
-    {
-        var lines = new List<Line>();
-        var start = 0;
-        while (true)
-        {
-            var lf = source.IndexOf('\n', start);
-            var end = lf < 0 ? source.Length : lf;
-            if (end > start && source[end - 1] == '\r') end--;
-            lines.Add(new(source[start..end], start, end, lf < 0 ? source.Length : lf + 1));
-            if (lf < 0) break;
-            start = lf + 1;
-        }
-        return lines;
-    }
     private static int LineAt(IReadOnlyList<Line> lines, int offset)
     {
         for (var i = lines.Count - 1; i >= 0; i--) if (offset >= lines[i].Start) return i + 1;

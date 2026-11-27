@@ -3,10 +3,13 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
+using ICSharpCode.AvalonEdit;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Syuas.App.Adapters;
 using Syuas.App.Views;
 using Syuas.Core.Models;
+using Syuas.Core.ViewModels;
 
 namespace Syuas.Tests;
 
@@ -129,6 +132,21 @@ public sealed class MermaidPreviewTests
             using (var screenshot = File.Create(Path.Combine(output, "mermaid-preview.png")))
                 WaitTask(core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, screenshot));
 
+            if (!openSampleFirst)
+            {
+                Render(CreateInputAssistanceDocument());
+                Assert.False(preview.StatusText.Contains("Mermaid 図"), preview.StatusText);
+                var generatedSvgs = Eval<string[]>("Array.from(document.getElementById('preview').contentDocument.querySelectorAll('img.mermaid-diagram')).map(i=>decodeURIComponent(i.src.slice(i.src.indexOf(',')+1)))");
+                Assert.Equal(4, generatedSvgs.Length);
+                Assert.Contains("いいえの場合", generatedSvgs[0]);
+                Assert.Contains("参加者", generatedSvgs[1]);
+                Assert.Contains("確認しました", generatedSvgs[1]);
+                Assert.Contains("完了;番号#1", generatedSvgs[1]);
+                Assert.Contains("ページ", generatedSvgs[2]);
+                Assert.Contains("保存済み", generatedSvgs[3]);
+                Assert.Empty(remoteRequests);
+            }
+
             Render("""
                 == Safe document
 
@@ -210,6 +228,35 @@ public sealed class MermaidPreviewTests
                 Thread.Sleep(15);
             }
         }
+    }
+
+    private static string CreateInputAssistanceDocument()
+    {
+        var diagrams = new List<string>();
+        foreach (var type in new[] { "フローチャート", "シーケンス図", "クラス図", "状態遷移図" })
+        {
+            using var editor = new AvalonEditAdapter(new TextEditor());
+            var dialogs = new InsertionTests.Dialogs { Configure = form =>
+            {
+                if (form.Title == "Mermaid図")
+                {
+                    form["Type"].Value = type;
+                    form["Title"].Value = type;
+                }
+                else
+                {
+                    var reply = form.Title == "応答を挿入";
+                    form["From"].Value = reply ? "S" : "U";
+                    form["To"].Value = reply ? "U" : "S";
+                    form["Text"].Value = reply ? "完了;番号#1" : "確認しました";
+                }
+            } };
+            var assistance = new InputAssistanceViewModel(editor, () => null, dialogs);
+            assistance.Insert(AssistanceKind.MermaidDiagram);
+            foreach (var part in assistance.GetMermaidParts()) assistance.Insert(part.Kind);
+            diagrams.Add(editor.Text);
+        }
+        return string.Join("\n\n", diagrams);
     }
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();

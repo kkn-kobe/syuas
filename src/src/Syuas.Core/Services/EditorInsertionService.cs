@@ -36,7 +36,7 @@ public sealed class EditorInsertionService(IEditorAdapter editor)
             suffix = Separation(after, context.NewLine, false);
         }
         using (editor.BeginUpdate()) editor.Replace(context.Start, context.Length, prefix + snippet.Text + suffix);
-        editor.Select(context.Start + prefix.Length + snippet.CaretOffset, 0);
+        editor.Select(context.Start + prefix.Length + snippet.CaretOffset, snippet.SelectionLength);
     }
 
     private static string Separation(string text, string newLine, bool before)

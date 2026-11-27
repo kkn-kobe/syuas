@@ -20,6 +20,9 @@ public sealed class InputFormViewModel : ObservableObject
             AssistanceKind.Heading => "見出し", AssistanceKind.Image => "画像", AssistanceKind.Include => "外部ファイル参照",
             AssistanceKind.Link => "リンク", AssistanceKind.CrossReference => "相互参照 (xref)", AssistanceKind.Anchor => "アンカー / ID",
             AssistanceKind.SourceBlock => "ソースブロック", AssistanceKind.Admonition => "Admonition",
+            AssistanceKind.MermaidDiagram => "Mermaid図",
+            AssistanceKind.MermaidMessage => "メッセージを挿入",
+            AssistanceKind.MermaidReply => "応答を挿入",
             _ => throw new ArgumentException("ダイアログを使用しない操作です。")
         };
         InsertCommand = new(_ => CloseRequested?.Invoke(this, EventArgs.Empty), _ => Snippet is not null);
@@ -78,6 +81,17 @@ public sealed class InputFormViewModel : ObservableObject
                 Add(new("Mode", "形式", "自動", choices: ["自動", "ブロック"]));
                 Add(new("Text", "テキスト", context.Text, multiline: true));
                 break;
+            case AssistanceKind.MermaidDiagram:
+                var templates = MermaidSnippets.TemplateNames();
+                Add(new("Type", "図の種類", templates[0], choices: templates));
+                Add(new("Title", "図のタイトル（任意）"));
+                break;
+            case AssistanceKind.MermaidMessage:
+            case AssistanceKind.MermaidReply:
+                Add(new("From", "送信元の参加者ID"));
+                Add(new("To", "宛先の参加者ID"));
+                Add(new("Text", "本文"));
+                break;
         }
         foreach (var field in fields)
         {
@@ -106,10 +120,15 @@ public sealed class InputFormViewModel : ObservableObject
     public IEnumerable<InputField> BasicFields => fields.Where(f => !f.Advanced);
     public IEnumerable<InputField> AdvancedFields => fields.Where(f => f.Advanced);
     public bool HasAdvanced => fields.Any(f => f.Advanced);
-    public string Note => kind is AssistanceKind.Image or AssistanceKind.Include
-        ? context.DocumentPath is null ? "文書は未保存です。相対パスを選んでも絶対パスを挿入します。相対パスを使う場合は先に文書を保存してください。"
-          : "相対パスは現在の文書のフォルダーを基準に生成します。"
-        : "生成結果を確認して挿入します。選択中の文章は置き換えられます。";
+    public string Note => kind switch
+    {
+        AssistanceKind.Image or AssistanceKind.Include => context.DocumentPath is null
+            ? "文書は未保存です。相対パスを選んでも絶対パスを挿入します。相対パスを使う場合は先に文書を保存してください。"
+            : "相対パスは現在の文書のフォルダーを基準に生成します。",
+        AssistanceKind.MermaidMessage or AssistanceKind.MermaidReply =>
+            "participant U as 利用者 と書いてある場合、参加者IDには U を入力します。生成した行は図の末尾に追加されます。",
+        _ => "生成結果を確認して挿入します。選択中の文章は置き換えられます。"
+    };
     public string Error { get; private set; } = "";
     public string Preview => Snippet?.Text ?? "";
     public InsertionSnippet? Snippet { get; private set; }
@@ -157,6 +176,12 @@ public sealed class InputFormViewModel : ObservableObject
                 if (!Enum.TryParse<AdmonitionKind>(Value("Type"), out var type)) throw new ArgumentException("Admonitionの種類を選択してください。");
                 text = AsciiDocBlockGenerator.Generate(new AdmonitionDefinition(type, Value("Text"), Value("Mode") == "ブロック"), context.NewLine);
                 return new(text, text.StartsWith('[') ? ContentStart(text, context.NewLine, true) : text.Length, true);
+            case AssistanceKind.MermaidDiagram:
+                return MermaidSnippets.CreateDiagram(Value("Type"), Value("Title"), context.NewLine);
+            case AssistanceKind.MermaidMessage:
+            case AssistanceKind.MermaidReply:
+                return MermaidSnippets.CreateMessage(kind == AssistanceKind.MermaidReply,
+                    Value("From"), Value("To"), Value("Text"), context.NewLine);
             default: throw new ArgumentOutOfRangeException();
         }
     }

@@ -7,7 +7,7 @@
                        HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                        AutomationProperties.Name="AsciiDoc ソースエディタ">
       <avalon:TextEditor.ContextMenu>
-        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}" Opened="OnEditorMenuOpened">
           <MenuItem Command="ApplicationCommands.Undo" />
           <MenuItem Command="ApplicationCommands.Redo" />
           <Separator />
@@ -17,6 +17,7 @@
           <MenuItem Command="ApplicationCommands.SelectAll" />
           <Separator />
           <MenuItem x:Name="EditTableContextMenu" Header="表を再編集…" Command="{Binding EditTableCommand}" ToolTip="現在のカーソル・選択範囲の表を再編集します。" />
+          <MenuItem x:Name="MermaidPartsMenu" Header="Mermaid部品を挿入" Visibility="Collapsed" />
         </ContextMenu>
       </avalon:TextEditor.ContextMenu>
     </avalon:TextEditor>

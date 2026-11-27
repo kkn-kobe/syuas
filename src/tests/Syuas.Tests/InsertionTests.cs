@@ -107,7 +107,91 @@ public sealed class InsertionTests
         Assert.False(editor.IsModified); Assert.False(editor.CanUndo);
     });
 
-    private sealed class Dialogs : IInputAssistanceDialogs
+    [Theory]
+    [InlineData("フローチャート", "flowchart LR", "開始")]
+    [InlineData("シーケンス図", "sequenceDiagram", "利用者")]
+    [InlineData("クラス図", "classDiagram", "文書")]
+    [InlineData("状態遷移図", "stateDiagram-v2", "編集中")]
+    public void MermaidTemplateSeparatesProseAndSelectsFirstLabel(string name, string declaration, string firstLabel) => Sta.Run(() =>
+    {
+        const string source = "前の段落\r\n後の段落";
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("後", StringComparison.Ordinal), 0);
+        var dialogs = new Dialogs { Configure = form =>
+        {
+            form["Type"].Value = name;
+            form["Title"].Value = "構成";
+        } };
+        new InputAssistanceViewModel(editor, () => null, dialogs).Insert(AssistanceKind.MermaidDiagram);
+        Assert.StartsWith($"前の段落\r\n\r\n.構成\r\n[mermaid]\r\n----\r\n{declaration}\r\n", editor.Text);
+        Assert.EndsWith("\r\n----\r\n\r\n後の段落", editor.Text);
+        Assert.Equal(firstLabel, editor.Text.Substring(editor.SelectionStart, editor.SelectionLength));
+        Assert.DoesNotContain('\n', editor.Text.Replace("\r\n", ""));
+        editor.Undo();
+        Assert.Equal(source, editor.Text);
+        Assert.False(editor.CanUndo);
+    });
+
+    [Fact]
+    public void MermaidPartsAppendWithinSelectedDiagramAndUseUnusedIds() => Sta.Run(() =>
+    {
+        const string source = "[mermaid]\n-----\n%% 概要\n graph LR\n\tDecision --> Yes\n-----\n\n[mermaid]\n----\nsequenceDiagram\n----";
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("Decision", StringComparison.Ordinal) + 3, 4);
+        var vm = new InputAssistanceViewModel(editor, () => null, new Dialogs());
+        Assert.Equal(new[] { AssistanceKind.MermaidProcess, AssistanceKind.MermaidDecision }, vm.GetMermaidParts().Select(part => part.Kind));
+        vm.Insert(AssistanceKind.MermaidParticipant);
+        Assert.Equal(source, editor.Text);
+        vm.Insert(AssistanceKind.MermaidDecision);
+        Assert.Equal(source.Replace("\tDecision --> Yes\n", "\tDecision --> Yes\n\tDecision_2{条件}\n\tDecision_2 -->|はい| Yes_2[はいの場合]\n\tDecision_2 -->|いいえ| No[いいえの場合]\n"), editor.Text);
+        Assert.Equal("条件", editor.Text.Substring(editor.SelectionStart, editor.SelectionLength));
+        editor.Undo();
+        Assert.Equal(source, editor.Text);
+        Assert.False(editor.CanUndo);
+    });
+
+    [Theory]
+    [InlineData("[source,mermaid]\n----\nflowchart LR\n----")]
+    [InlineData("////\n[mermaid]\n----\nflowchart LR\n----\n////")]
+    [InlineData("[source,text]\n-----\n[mermaid]\n----\nflowchart LR\n----\n-----")]
+    [InlineData("[mermaid]\n----\nflowchart LR")]
+    [InlineData("[mermaid]\n----\nflowchart LR\n\n[mermaid]\n----\nsequenceDiagram\n----")]
+    public void MermaidPartsAreUnavailableOutsideACompleteDiagram(string source) => Sta.Run(() =>
+    {
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("flowchart", StringComparison.Ordinal), 0);
+        var vm = new InputAssistanceViewModel(editor, () => null, new Dialogs());
+        Assert.Empty(vm.GetMermaidParts());
+        vm.Insert(AssistanceKind.MermaidProcess);
+        Assert.Equal(source, editor.Text);
+    });
+
+    [Fact]
+    public void MermaidReplyUsesSuppliedParticipantIdsAndEscapesSeparators() => Sta.Run(() =>
+    {
+        const string source = "[mermaid]\r\n----\r\nsequenceDiagram\r\n  participant U as 利用者\r\n  participant S as SYUAS\r\n----";
+        using var editor = new AvalonEditAdapter(new TextEditor());
+        editor.Load(source);
+        editor.Select(source.IndexOf("participant", StringComparison.Ordinal), 0);
+        var dialogs = new Dialogs { Configure = form =>
+        {
+            form["From"].Value = "S";
+            form["To"].Value = "U";
+            Assert.Null(form.Snippet);
+            form["Text"].Value = "完了;番号#1";
+        } };
+        var vm = new InputAssistanceViewModel(editor, () => null, dialogs);
+        Assert.Contains(vm.GetMermaidParts(), part => part.Kind == AssistanceKind.MermaidReply);
+        vm.Insert(AssistanceKind.MermaidReply);
+        Assert.EndsWith("  S-->>U: 完了#59;番号#35;1\r\n----", editor.Text);
+        editor.Undo();
+        Assert.Equal(source, editor.Text);
+    });
+
+    internal sealed class Dialogs : IInputAssistanceDialogs
     {
         public bool Cancel { get; init; }
         public Action<InputFormViewModel>? Configure { get; init; }
