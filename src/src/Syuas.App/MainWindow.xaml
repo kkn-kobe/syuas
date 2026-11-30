@@ -29,6 +29,9 @@
         <MenuItem Header="保存(_S)" Command="{Binding SaveCommand}" InputGestureText="Ctrl+S" />
         <MenuItem Header="名前を付けて保存(_A)..." Command="{Binding SaveAsCommand}" InputGestureText="Ctrl+Shift+S" />
         <MenuItem Header="すべて保存" Command="{Binding SaveAllCommand}" />
+        <MenuItem x:Name="ExportHtmlMenu" Header="HTMLとして書き出す…" Click="OnExportHtml" IsEnabled="{Binding PreviewAllowed}"
+                  ToolTip="現在のタブを、画像を含む1つのHTMLファイルとして保存します。HTMLプレビューを利用できる設定が必要です。"
+                  ToolTipService.ShowOnDisabled="True" />
         <MenuItem Header="タブを閉じる" Command="{Binding CloseDocumentCommand}" InputGestureText="Ctrl+W" />
         <Separator />
         <MenuItem Header="復元可能な文書…" Click="OnRecoveryDocuments" IsEnabled="{Binding HasRecovery}" />
@@ -169,6 +172,7 @@
       </TabControl.ItemTemplate>
     </TabControl>
     <StatusBar DockPanel.Dock="Bottom" Background="#E9EEF5" Padding="8,4">
+      <StatusBarItem x:Name="ExportHtmlStatus" Content="HTMLを変換しています…" Visibility="Collapsed" />
       <StatusBarItem Content="{Binding Position}" MinWidth="130" />
       <Separator />
       <StatusBarItem Content="{Binding DocumentStatus}" MinWidth="110" />

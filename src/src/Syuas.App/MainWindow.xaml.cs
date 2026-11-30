@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Syuas.Core.Models;
 using Syuas.App.Adapters;
 using Syuas.App.Highlighting;
@@ -32,6 +33,7 @@ public partial class MainWindow : Window
     private AppSettings settings;
     private string? settingsError;
     private bool applyingSettings, settingsDialogOpen, shuttingDown;
+    private bool exportingHtml;
     private readonly DispatcherTimer settingsUpdate = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly TabDragReorder tabDragReorder;
     internal TabDragReorder TabReorder => tabDragReorder;
@@ -270,6 +272,63 @@ public partial class MainWindow : Window
         viewModel.IsPreviewVisible = true;
         OnDocumentUpdate(sender, EventArgs.Empty);
     }
+
+    private async void OnExportHtml(object sender, RoutedEventArgs e)
+    {
+        if (closed || shuttingDown || applyingSettings || exportingHtml || viewModel.IsBusy || !viewModel.PreviewAllowed) return;
+
+        var source = Editor.Text;
+        var sourcePath = viewModel.FilePath;
+        var title = sourcePath is null ? "無題" : Path.GetFileNameWithoutExtension(sourcePath);
+        exportingHtml = true;
+        ExportHtmlMenu.SetCurrentValue(IsEnabledProperty, false);
+        ExportHtmlStatus.Visibility = Visibility.Visible;
+        try
+        {
+            var result = await HtmlPreview.ExportAsync(source, sourcePath, title);
+            if (closed || shuttingDown) return;
+            ExportHtmlStatus.Visibility = Visibility.Collapsed;
+            if (result.Html is not { } html)
+            {
+                new HtmlExportIssuesDialog(result.Issues) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "HTMLとして書き出す", Filter = "HTMLファイル|*.html;*.htm", DefaultExt = ".html",
+                FileName = title + ".html", InitialDirectory = sourcePath is null ? "" : Path.GetDirectoryName(sourcePath)
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            var extension = Path.GetExtension(dialog.FileName);
+            if (!extension.Equals(".html", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".htm", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(this, "書き出し先の拡張子を .html または .htm にしてください。", "HTMLの書き出し", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (string.Equals(dialog.FileName, sourcePath, StringComparison.OrdinalIgnoreCase) ||
+                viewModel.Documents.Any(doc => string.Equals(doc.FilePath, dialog.FileName, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(this, "編集中のファイルとは別の書き出し先を指定してください。", "HTMLの書き出し", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            ExportHtmlStatus.Content = "HTMLを保存しています…";
+            ExportHtmlStatus.Visibility = Visibility.Visible;
+            await Task.Run(() => new Utf8FileService().Write(dialog.FileName, html.ReplaceLineEndings("\r\n")));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!closed && !shuttingDown)
+                MessageBox.Show(this, $"HTMLを書き出せませんでした。\n{error.Message}", "HTMLの書き出し", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            exportingHtml = false;
+            ExportHtmlMenu.SetCurrentValue(IsEnabledProperty, viewModel.PreviewAllowed);
+            ExportHtmlStatus.Visibility = Visibility.Collapsed;
+            ExportHtmlStatus.Content = "HTMLを変換しています…";
+        }
+    }
     private void OnOutlineSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         if (e.NewValue is OutlineEntry entry) viewModel.Structure.NavigateCommand.Execute(entry);
@@ -348,7 +407,7 @@ public partial class MainWindow : Window
 
     private async void OnSettingsTick(object? sender, EventArgs e)
     {
-        if (closed || shuttingDown || applyingSettings || settingsDialogOpen || recoveryDialogOpen || externalDialogOpen || viewModel.IsBusy) return;
+        if (closed || shuttingDown || applyingSettings || settingsDialogOpen || recoveryDialogOpen || externalDialogOpen || viewModel.IsBusy || exportingHtml) return;
         var previousError = settingsError;
         var latest = ReadSettings();
         if (latest != settings) await ApplySettingsAsync(latest);
@@ -358,7 +417,7 @@ public partial class MainWindow : Window
 
     private async void OnSettings(object sender, RoutedEventArgs e)
     {
-        if (applyingSettings || settingsDialogOpen || shuttingDown || recoveryDialogOpen || externalDialogOpen || viewModel.IsBusy) return;
+        if (applyingSettings || settingsDialogOpen || shuttingDown || recoveryDialogOpen || externalDialogOpen || viewModel.IsBusy || exportingHtml) return;
         settingsDialogOpen = true;
         try
         {

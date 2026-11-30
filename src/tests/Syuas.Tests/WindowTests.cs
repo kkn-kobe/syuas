@@ -557,6 +557,7 @@ public sealed class WindowTests
         var rendered = false;
         try
         {
+            VerifyStandaloneExport(host, preview, directory);
             var source = "= Preview\n\n== Unsaved edit\n\ninclude::included.adoc[tags=\"shown\",leveloffset=+1,encoding=UTF-8]\n\ninclude::missing.adoc[opts=optional]\n\nimage::pixel.png[Test image]\n\n++++\n<script>window.evil = true</script>\n++++";
             var task = host.Dispatcher.Invoke(() => preview.RenderAsync(source, Path.Combine(directory, "main.adoc")));
             PumpUntil(host, () => task.IsCompleted && (preview.RenderedVersion > 0 || preview.StatusText.Contains("できません") || preview.StatusText.Contains("失敗")), timeoutSeconds: 30);
@@ -688,6 +689,132 @@ public sealed class WindowTests
             PumpUntil(window, () => click.IsCompleted && requests == expectedRequests);
             click.GetAwaiter().GetResult();
         }
+    }
+
+    private static void VerifyStandaloneExport(Window host, HtmlPreviewControl preview, string directory)
+    {
+        preview.Visibility = Visibility.Collapsed;
+        var path = Path.Combine(directory, "main.adoc");
+        var source = """
+            = 日本語の文書
+
+            == 未保存の編集
+
+            include::included.adoc[tag=shown]
+
+            include::optional-missing.adoc[opts=optional]
+
+            [cols="1,2"]
+            |===
+            2+| セル結合
+            |===
+
+            image::pixel.png[画像]
+
+            [mermaid]
+            ----
+            flowchart LR
+                A[開始] --> B[完了]
+            ----
+
+            https://example.com[外部リンク]
+
+            ++++
+            <script>window.evil = true</script><p onclick="window.evil = true">通常の段落</p>
+            ++++
+            """;
+        var export = host.Dispatcher.Invoke(() => preview.ExportAsync(source, path, "予備タイトル"));
+        PumpUntil(host, () => export.IsCompleted, timeoutSeconds: 30);
+        var result = export.GetAwaiter().GetResult();
+        Assert.True(result.Issues.Length == 0, string.Join("\n", result.Issues));
+        var html = Assert.IsType<string>(result.Html);
+        Assert.Contains("<title>日本語の文書</title>", html);
+        Assert.Contains("未保存の編集", html);
+        Assert.Contains("Included content", html);
+        Assert.DoesNotContain("Hidden content", html);
+        Assert.Contains("colspan=\"2\"", html);
+        Assert.Contains("data:image/png;base64,", html);
+        Assert.Contains("data:image/svg+xml", html);
+        Assert.Contains("href=\"https://example.com\"", html);
+        Assert.DoesNotContain("syuas.local", html);
+        Assert.DoesNotContain("<script", html);
+        Assert.DoesNotContain("onclick", html);
+        var detached = Path.Combine(directory, "standalone");
+        Directory.CreateDirectory(detached);
+        var outputPath = Path.Combine(detached, "日本語の文書.html");
+        new Utf8FileService().Write(outputPath, html.ReplaceLineEndings("\r\n"));
+        var appBrowser = (Microsoft.Web.WebView2.Wpf.WebView2)preview.FindName("Browser");
+        VerifyOfflineHtml(outputPath, appBrowser.CoreWebView2.Environment);
+
+        var invalidSource = """
+            include::missing.adoc[]
+
+            include::../included.adoc[]
+
+            include::https://example.com/remote.adoc[]
+
+            image::missing.png[]
+
+            image::https://example.com/remote.png[]
+
+            [mermaid]
+            ----
+            Invalid mermaid definition
+            ----
+            """;
+        var failures = host.Dispatcher.Invoke(() => preview.ExportAsync(invalidSource, path, "失敗例"));
+        PumpUntil(host, () => failures.IsCompleted, timeoutSeconds: 20);
+        var failed = failures.GetAwaiter().GetResult();
+        Assert.Null(failed.Html);
+        Assert.Contains(failed.Issues, issue => issue.Contains("missing.adoc"));
+        Assert.Contains(failed.Issues, issue => issue.Contains("../included.adoc"));
+        Assert.Contains(failed.Issues, issue => issue.Contains("remote.adoc"));
+        Assert.Contains(failed.Issues, issue => issue.Contains("missing.png"));
+        Assert.Contains(failed.Issues, issue => issue.Contains("remote.png"));
+        Assert.Contains(failed.Issues, issue => issue.Contains("Mermaid"));
+
+        var unsaved = host.Dispatcher.Invoke(() => preview.ExportAsync("include::included.adoc[]", null, "無題"));
+        PumpUntil(host, () => unsaved.IsCompleted);
+        var unsavedResult = unsaved.GetAwaiter().GetResult();
+        Assert.Null(unsavedResult.Html);
+        Assert.Contains(unsavedResult.Issues, issue => issue.Contains("included.adoc"));
+        preview.Visibility = Visibility.Visible;
+    }
+
+    private static void VerifyOfflineHtml(string path, Microsoft.Web.WebView2.Core.CoreWebView2Environment environment)
+    {
+        using var browser = new Microsoft.Web.WebView2.Wpf.WebView2();
+        var host = new Window { Content = browser, Width = 700, Height = 550, ShowInTaskbar = false, ShowActivated = false, Opacity = 0 };
+        host.Show();
+        try
+        {
+            var setup = host.Dispatcher.Invoke(() => browser.EnsureCoreWebView2Async(environment));
+            PumpUntil(host, () => setup.IsCompleted);
+            setup.GetAwaiter().GetResult();
+            var core = browser.CoreWebView2;
+            var networkRequests = new List<string>();
+            core.AddWebResourceRequestedFilter("http*://*", Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                networkRequests.Add(args.Request.Uri);
+                args.Response = environment.CreateWebResourceResponse(null, 404, "Offline", "");
+            };
+            bool? loaded = null;
+            core.NavigationCompleted += (_, args) => loaded = args.IsSuccess;
+            core.Navigate(new Uri(path).AbsoluteUri);
+            PumpUntil(host, () => loaded.HasValue);
+            Assert.True(loaded);
+            var inspect = host.Dispatcher.Invoke(() => browser.ExecuteScriptAsync("""
+                document.title === '日本語の文書' &&
+                document.body.innerText.includes('Included content') &&
+                document.querySelector('td[colspan="2"]').textContent.includes('セル結合') &&
+                document.images.length === 2 && Array.from(document.images).every(img => img.complete && img.naturalWidth > 0)
+                """));
+            PumpUntil(host, () => inspect.IsCompleted);
+            Assert.Equal("true", inspect.GetAwaiter().GetResult());
+            Assert.Empty(networkRequests);
+        }
+        finally { host.Close(); }
     }
 
     private static void VerifyPreviewScroll(Window host, HtmlPreviewControl preview)

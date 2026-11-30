@@ -14,6 +14,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? documentPath;
     private Action<int>? navigateSource;
+    private ExportRequest? export;
     private long version;
     private bool disposed;
     private readonly PreviewDataMode dataMode;
@@ -24,6 +25,12 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     private readonly TaskCompletionSource browserExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string StatusText => Status.Text;
     public long RenderedVersion { get; private set; }
+    internal sealed record ExportResult(string? Html, string[] Issues);
+    private sealed record ExportRequest(string Id, string? Path)
+    {
+        public string Host => $"export-{Id}.document.syuas.local";
+        public TaskCompletionSource<ExportResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
     public HtmlPreviewControl() : this(PreviewDataMode.Keep,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SYUAS")) { }
     public HtmlPreviewControl(PreviewDataMode mode, string root)
@@ -71,6 +78,24 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
             if (!disposed && requestVersion == version)
                 Status.Text = "プレビューを表示できません。WebView2 Runtimeの導入状態を確認してください。\n" + e.Message;
         }
+    }
+
+    internal async Task<ExportResult> ExportAsync(string source, string? path, string title)
+    {
+        if (disposed || dataMode == PreviewDataMode.Disabled || export is not null)
+            throw new InvalidOperationException("HTMLを書き出せる状態ではありません。");
+        var job = new ExportRequest(Guid.NewGuid().ToString("N"), path);
+        export = job;
+        try
+        {
+            initialization ??= InitializeBrowserAsync();
+            await initialization;
+            if (disposed) throw new OperationCanceledException();
+            var request = JsonSerializer.Serialize(new { source, title, id = job.Id, resourceBase = $"https://{job.Host}" });
+            await Browser.ExecuteScriptAsync($"window.exportHtml({request});");
+            return await job.Completion.Task.WaitAsync(TimeSpan.FromMinutes(2));
+        }
+        finally { export = null; }
     }
 
     private async Task InitializeBrowserAsync()
@@ -127,6 +152,16 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         var message = json.RootElement;
         var type = message.GetProperty("type").GetString();
         if (type == "ready") { ready.TrySetResult(); return; }
+        if (type == "exported")
+        {
+            if (export is { } job && message.GetProperty("id").GetString() == job.Id)
+            {
+                var html = message.TryGetProperty("html", out var value) ? value.GetString() : null;
+                var issues = message.GetProperty("issues").Deserialize<string[]>()!;
+                job.Completion.TrySetResult(new(html, issues));
+            }
+            return;
+        }
         if (message.GetProperty("version").GetInt64() != version) return;
         if (type == "navigateSource")
         {
@@ -155,14 +190,18 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         try
         {
             // Resource URLs carry a render identity so a previous tab cannot read the new tab's files.
-            var resourceUri = Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var requested)
-                && requested.Scheme == "https" && requested.Host == $"{requestVersion}.document.syuas.local"
-                ? new UriBuilder(requested) { Host = "document.syuas.local" }.Uri.AbsoluteUri : "";
-            var path = PreviewResourcePolicy.Resolve(resourceUri, documentPath);
-            if (path is not null && File.Exists(path) && new FileInfo(path).Length <= 16 * 1024 * 1024)
+            if (uri is null || uri.Scheme != "https" || !uri.IsDefaultPort) return;
+            var job = export is { } active && uri.Host == active.Host ? active : null;
+            if (job is null && uri.Host != $"{requestVersion}.document.syuas.local") return;
+            var resourceUri = new UriBuilder(uri) { Host = PreviewResourcePolicy.DocumentHost }.Uri.AbsoluteUri;
+            var path = PreviewResourcePolicy.Resolve(resourceUri, job is null ? documentPath : job.Path);
+            if (path is not null && File.Exists(path))
             {
-                var bytes = await File.ReadAllBytesAsync(path);
-                if (disposed || requestVersion != version) return;
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, useAsync: true);
+                if (stream.Length > 16 * 1024 * 1024) return;
+                var bytes = new byte[(int)stream.Length];
+                await stream.ReadExactlyAsync(bytes);
+                if (disposed || (job is null ? requestVersion != version : job != export)) return;
                 var mime = Path.GetExtension(path).ToLowerInvariant() switch
                 {
                     ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".svg" => "image/svg+xml",
@@ -219,7 +258,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     public void Dispose()
     {
         if (disposed) return;
-        disposed = true; version++; navigateSource = null; ready.TrySetCanceled(); Browser.Dispose();
+        disposed = true; version++; navigateSource = null; ready.TrySetCanceled(); export?.Completion.TrySetCanceled(); Browser.Dispose();
     }
 }
 

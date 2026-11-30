@@ -1,0 +1,12 @@
+<Window x:Class="Syuas.App.Views.HtmlExportIssuesDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="HTMLの書き出し" Width="620" Height="330"
+        MinWidth="420" MinHeight="225" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <DockPanel Margin="16">
+    <TextBlock DockPanel.Dock="Top" Text="HTMLを書き出せませんでした。以下の項目を確認して、もう一度書き出してください。"
+               TextWrapping="Wrap" Margin="0,0,0,12" />
+    <Button DockPanel.Dock="Bottom" Content="閉じる" IsCancel="True" IsDefault="True" HorizontalAlignment="Right"
+            MinWidth="90" Padding="10,6" Margin="0,12,0,0" />
+    <TextBox x:Name="IssueList" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+             AutomationProperties.Name="書き出し時の問題" Padding="8" />
+  </DockPanel>
+</Window>

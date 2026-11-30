@@ -1,5 +1,6 @@
-import { convert, MemoryLogger, LoggerManager } from './asciidoctor.js';
+import { convert, HttpCacheManager, MemoryLogger, LoggerManager } from './asciidoctor.js';
 import { createMermaidPreview } from './mermaid-preview.js';
+import { buildStandaloneHtml, readExportResource } from './html-export.js';
 
 const frame = document.getElementById('preview');
 let latestVersion = 0;
@@ -16,6 +17,44 @@ td p{margin:0}.admonitionblock td.icon{width:80px;font-weight:bold}.admonitionbl
 .syuas-mermaid{margin:16px 0;overflow:auto}.mermaid-diagram{display:block;max-width:100%;height:auto}.mermaid-error{padding:12px;border-left:4px solid #b42318;background:#fff1ef;color:#8b1b13;white-space:pre-wrap}
 .mermaid-source-button{margin-top:8px;padding:4px 10px;color:#174a8b;background:white;border:1px solid #7393bc;border-radius:3px;cursor:pointer;font:inherit}`;
 
+async function convertDocument(request, isCurrent, forExport = false) {
+  const logger = new MemoryLogger();
+  LoggerManager.setLogger(logger);
+  const diagrams = createMermaidPreview(request.source, request.canNavigateSource);
+  const converted = await convert(request.source, {
+    safe: request.saved || forExport ? 'server' : 'secure', backend: 'html5', standalone: false,
+    sourcemap: request.canNavigateSource,
+    extension_registry: diagrams.registry,
+    base_dir: request.resourceBase,
+    attributes: {
+      showtitle: true, 'max-include-depth': 10, 'webfonts!': '', 'source-highlighter!': '',
+      // The export cache restricts include reads to this request's local origin.
+      ...(forExport && { 'allow-uri-read': '', 'cache-uri': '', 'data-uri!': '' })
+    }
+  });
+  const result = await diagrams.finish(converted, isCurrent);
+  return { ...result, log: logger.getMessages() };
+}
+
+window.exportHtml = request => {
+  queue = queue.catch(() => {}).then(async () => {
+    let result;
+    const previousCache = HttpCacheManager.getCache();
+    HttpCacheManager.setCache({ read: uri => readExportResource(uri, request.resourceBase) });
+    try {
+      const { html, messages, log } = await convertDocument(request, () => true, true);
+      const issues = log.filter(entry => ['WARN', 'ERROR', 'FATAL', 'UNKNOWN'].includes(entry.getSeverity()))
+        .map(entry => entry.getText().replaceAll(`${request.resourceBase}/`, ''));
+      result = await buildStandaloneHtml(html, css, request, [...issues, ...messages]);
+    } catch (error) {
+      result = { issues: [String(error.message ?? error)] };
+    } finally {
+      HttpCacheManager.setCache(previousCache);
+    }
+    send({ type: 'exported', id: request.id, ...result });
+  });
+};
+
 window.preparePreview = version => {
   latestVersion = version;
   scrollPosition = { left: 0, top: 0 };
@@ -27,19 +66,9 @@ window.renderPreview = request => {
   latestVersion = request.version;
   queue = queue.catch(() => {}).then(async () => {
     if (request.version !== latestVersion) return;
-    const logger = new MemoryLogger();
-    LoggerManager.setLogger(logger);
     try {
-      const diagrams = createMermaidPreview(request.source, request.canNavigateSource);
-      const converted = await convert(request.source, {
-        safe: request.saved ? 'server' : 'secure', backend: 'html5', standalone: false,
-        sourcemap: request.canNavigateSource,
-        extension_registry: diagrams.registry,
-        base_dir: request.resourceBase,
-        attributes: { showtitle: true, 'max-include-depth': 10, 'webfonts!': '', 'source-highlighter!': '' }
-      });
-      if (request.version !== latestVersion) return;
-      const { html, messages: diagramMessages, sourceTargets } = await diagrams.finish(converted, () => request.version === latestVersion);
+      const { html, messages: diagramMessages, sourceTargets, log } =
+        await convertDocument(request, () => request.version === latestVersion);
       if (request.version !== latestVersion) return;
       // Capture immediately before replacement, including scrolling during conversion.
       // Keep this position if a newer request supersedes the pending frame load.
@@ -58,7 +87,7 @@ window.renderPreview = request => {
       frame.contentWindow.scrollTo({ ...scrollPosition, behavior: 'instant' });
       canCaptureScroll = true;
       frame.style.visibility = 'visible';
-      const messages = [...logger.getMessages().map(entry => entry.getText()), ...diagramMessages].join('\n');
+      const messages = [...log.map(entry => entry.getText()), ...diagramMessages].join('\n');
       send({ type: 'rendered', version: request.version, message: messages });
     } catch (error) {
       if (request.version === latestVersion) send({ type: 'error', version: request.version, message: String(error.message ?? error) });
