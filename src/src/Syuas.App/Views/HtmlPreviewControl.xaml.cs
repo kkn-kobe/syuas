@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Syuas.Core.Services;
 using Syuas.Core.Models;
@@ -15,6 +17,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     private string? documentPath;
     private Action<int>? navigateSource;
     private ExportRequest? export;
+    private bool previewInvalidated;
     private long version;
     private bool disposed;
     private readonly PreviewDataMode dataMode;
@@ -25,6 +28,10 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
     private readonly TaskCompletionSource browserExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string StatusText => Status.Text;
     public long RenderedVersion { get; private set; }
+    private static readonly DependencyPropertyKey IsExportingPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(IsExporting), typeof(bool), typeof(HtmlPreviewControl), new PropertyMetadata(false));
+    public static readonly DependencyProperty IsExportingProperty = IsExportingPropertyKey.DependencyProperty;
+    public bool IsExporting => (bool)GetValue(IsExportingProperty);
     internal sealed record ExportResult(string? Html, string[] Issues);
     private sealed record ExportRequest(string Id, string? Path)
     {
@@ -45,9 +52,25 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         version++;
         documentPath = null;
         navigateSource = null;
-        Browser.Visibility = System.Windows.Visibility.Hidden;
+        previewInvalidated = true;
+        if (IsExporting)
+            _ = HideInvalidatedPreviewAsync(version);
+        else
+            Browser.Visibility = Visibility.Hidden;
         Status.Text = "HTMLプレビューを更新しています…";
     }
+
+    private async Task HideInvalidatedPreviewAsync(long requestVersion)
+    {
+        try { await PreparePreviewAsync(requestVersion); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!disposed && requestVersion == version && previewInvalidated)
+                Browser.Visibility = Visibility.Hidden;
+        }
+    }
+
+    private Task PreparePreviewAsync(long requestVersion) => Browser.ExecuteScriptAsync($"window.preparePreview({requestVersion});");
 
     public async Task RenderAsync(string source, string? path, Action<int>? onNavigateSource = null)
     {
@@ -61,13 +84,14 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
             initialization ??= InitializeBrowserAsync();
             await initialization;
             if (disposed || requestVersion != version) return;
-            if (Browser.Visibility != System.Windows.Visibility.Visible)
+            if (previewInvalidated)
             {
                 // Hide the old document inside the page before exposing WebView2.
                 // Mermaid needs a visible browser to measure SVG text and geometry.
-                await Browser.ExecuteScriptAsync($"window.preparePreview({requestVersion});");
+                await PreparePreviewAsync(requestVersion);
                 if (disposed || requestVersion != version) return;
-                Browser.Visibility = System.Windows.Visibility.Visible;
+                previewInvalidated = false;
+                Browser.Visibility = Visibility.Visible;
             }
             var request = JsonSerializer.Serialize(new { source, version = requestVersion, saved = path is not null, canNavigateSource = onNavigateSource is not null,
                 resourceBase = $"https://{requestVersion}.document.syuas.local" });
@@ -88,6 +112,19 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         export = job;
         try
         {
+            if (initialization is not null)
+            {
+                await initialization;
+                if (!disposed && previewInvalidated) await PreparePreviewAsync(version);
+            }
+            if (disposed) throw new OperationCanceledException();
+
+            // SVG text measurement requires a visible WebView2 with a laid-out viewport.
+            // The host reserves a narrow viewport for this job if the preview pane is closed.
+            SetValue(IsExportingPropertyKey, true);
+            Browser.Visibility = Visibility.Visible;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+            if (disposed) throw new OperationCanceledException();
             initialization ??= InitializeBrowserAsync();
             await initialization;
             if (disposed) throw new OperationCanceledException();
@@ -95,7 +132,12 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
             await Browser.ExecuteScriptAsync($"window.exportHtml({request});");
             return await job.Completion.Task.WaitAsync(TimeSpan.FromMinutes(2));
         }
-        finally { export = null; }
+        finally
+        {
+            export = null;
+            if (!disposed && previewInvalidated) Browser.Visibility = Visibility.Hidden;
+            SetValue(IsExportingPropertyKey, false);
+        }
     }
 
     private async Task InitializeBrowserAsync()
@@ -173,7 +215,7 @@ public partial class HtmlPreviewControl : UserControl, IDisposable
         var details = message.GetProperty("message").GetString();
         if (type == "rendered")
         {
-            Browser.Visibility = System.Windows.Visibility.Visible;
+            Browser.Visibility = Visibility.Visible;
             RenderedVersion = version;
             Status.Text = string.IsNullOrEmpty(details)
                 ? documentPath is null ? "更新済み（未保存文書のincludeは展開しません）" : "更新済み（文書フォルダー内の画像・includeに対応）"

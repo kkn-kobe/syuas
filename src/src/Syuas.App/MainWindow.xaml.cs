@@ -55,8 +55,7 @@ public partial class MainWindow : Window
         settingsStore = new(Path.Combine(dataRoot, "settings.json"));
         settings = ReadSettings();
         InitializeComponent();
-        HtmlPreview = new(settings.PreviewData, dataRoot);
-        PreviewHost.Child = HtmlPreview;
+        HtmlPreview = CreatePreviewControl(settings.PreviewData);
         var files = new Utf8FileService();
         var dialogs = userDialogs ?? new WindowsDialogs(this);
         var recent = recentStore ?? new RecentFilesStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SYUAS", "recent-files.json"));
@@ -88,6 +87,14 @@ public partial class MainWindow : Window
         externalUpdate.Tick += OnExternalTick;
         Activated += OnActivated;
         settingsUpdate.Tick += OnSettingsTick;
+    }
+
+    private HtmlPreviewControl CreatePreviewControl(PreviewDataMode mode)
+    {
+        var preview = new HtmlPreviewControl(mode, dataRoot);
+        PreviewHost.DataContext = preview;
+        PreviewHost.Child = preview;
+        return preview;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -448,8 +455,7 @@ public partial class MainWindow : Window
                 var wasVisible = viewModel.IsPreviewVisible;
                 viewModel.PreviewAllowed = false;
                 var cleanupError = await HtmlPreview.ShutdownAsync();
-                HtmlPreview = new(selected.PreviewData, dataRoot);
-                PreviewHost.Child = HtmlPreview;
+                HtmlPreview = CreatePreviewControl(selected.PreviewData);
                 viewModel.PreviewAllowed = selected.PreviewData != PreviewDataMode.Disabled;
                 viewModel.IsPreviewVisible = wasVisible;
                 if (cleanupError is not null) MessageBox.Show(this, cleanupError, "SYUAS", MessageBoxButton.OK, MessageBoxImage.Warning);

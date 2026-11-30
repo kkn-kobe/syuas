@@ -644,17 +644,29 @@ public sealed class WindowTests
     {
         var root = Path.Combine(directory, "navigation-" + Guid.NewGuid().ToString("N"));
         new SettingsStore(Path.Combine(root, "settings.json")).Save(new(false, PreviewDataMode.DeleteOnExit));
-        var window = new MainWindow([], null, null, root) { ShowInTaskbar = false, ShowActivated = false, Opacity = 0 };
+        var recent = new RecentFilesStore(Path.Combine(root, "recent-files.json"));
+        var window = new MainWindow([], null, recent, root) { ShowInTaskbar = false, ShowActivated = false, Opacity = 0 };
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         var closed = false;
         window.Closed += (_, _) => closed = true;
         var model = (MainViewModel)window.DataContext;
         var editor = window.ActiveEditor;
-        var preview = (HtmlPreviewControl)((Border)window.FindName("PreviewHost")).Child;
+        var previewHost = (Border)window.FindName("PreviewHost");
+        var preview = (HtmlPreviewControl)previewHost.Child;
         var requests = 0;
         const string button = "document.getElementById('preview').contentDocument.querySelector('.mermaid-source-button')";
         window.Show();
         try
         {
+            var samplePath = Path.Combine(AppContext.BaseDirectory, "MermaidFixtures", "local-preview.adoc");
+            Assert.True(model.Open(samplePath));
+            editor = window.ActiveEditor;
+            Assert.False(model.IsPreviewVisible);
+            Assert.Null(((Microsoft.Web.WebView2.Wpf.WebView2)preview.FindName("Browser")).CoreWebView2);
+            VerifyExportWithPreviewClosed();
+            VerifyExportWithPreviewClosed();
+
             editor.Text = "== Test\r\n\r\n[mermaid]\r\n----\r\nunknown diagram\r\n----";
             model.IsPreviewVisible = true;
             PumpUntil(window, () => preview.RenderedVersion > 0);
@@ -681,6 +693,19 @@ public sealed class WindowTests
             editor.Document.UndoStack.MarkAsOriginalFile();
             window.Close();
             PumpUntil(window, () => closed);
+        }
+
+        void VerifyExportWithPreviewClosed()
+        {
+            var export = window.Dispatcher.Invoke(() => preview.ExportAsync(editor.Text, model.FilePath, "local-preview"));
+            PumpUntil(window, () => export.IsCompleted, timeoutSeconds: 25);
+            var result = export.GetAwaiter().GetResult();
+            Assert.True(result.Issues.Length == 0, string.Join("\n", result.Issues));
+            var html = Assert.IsType<string>(result.Html);
+            Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(html, "src=\"data:image/svg[+]xml").Count);
+            Assert.False(model.IsPreviewVisible);
+            Assert.Equal(Visibility.Collapsed, previewHost.Visibility);
+            Assert.Equal(0, preview.RenderedVersion);
         }
 
         void ClickSource(int expectedRequests)
